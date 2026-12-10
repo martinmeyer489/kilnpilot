@@ -1,0 +1,15 @@
+# AGENTS.md — KilnPilot
+
+## What this project is
+**KilnPilot** is an operator-trusted industrial AI showcase built for a **Forward Deployed Engineer (FDE)** context (specifically heavy-industry Agentic Factory OS deployments such as **Juna AI**). It couples:
+1. **Day-1 OT Historian Onboarding & Semantic Plant Model** (`kilnpilot/semantic_model.py`, `kilnpilot/ot_ingestion.py`): Maps cryptic AVEVA PI / OPC-UA tags (`KLN1_PYRO_TI402A_PV`, `CM2_FEED_FIC801_SP`, etc.) into an ISA-95 cement plant hierarchy (`Werk Rüdersdorf-Nord`, 3,200 t/d clinker line), running rolling 8-sample variance (`σ`) freeze detection, 4–20 mA dropout diagnostics, and kiln-torque + NOx soft-sensor cross-checks.
+2. **First-Principles Coupled Digital Twin** (`kilnpilot/physics.py`): Simulates continuous pyroprocessing (preheater, inline calciner, rotary kiln, grate cooler) decoupled via 18,000 t clinker & 22,000 t cement silos from an 11.5 MW vertical roller finish mill (`MILL-02`).
+3. **Deterministic 7-Rule Safety & Regulatory Interlock Gate** (`kilnpilot/safety.py`): Hard-blocks any AI or operator What-If setpoint vector that violates PLC bounds, 15-min refractory thermal-shock ramp limits, primary loop OT sensor health (`SOP-INST-11`), calciner CO-explosion O₂ margins (`>=1.80 vol%`), 17. BImSchV NOx ceilings (`<=480 mg/Nm³`), EN 197-1 quality (`f-CaO`, Blaine), or 4-hour customer dispatch silo SLAs.
+4. **Live German DE-LU EPEX Spot Integration** (`kilnpilot/market_feed.py`): Reads live 15-min DE-LU electricity prices & grid carbon intensity from the sibling `de-energy-live` service (`http://127.0.0.1:8090/price/data/data.json`), falling back to Fraunhofer ISE Energy-Charts (`api.energy-charts.info`) and an offline VDZ benchmark curve.
+5. **Hybrid Physics-MPC + LLM Copilot & React Control Room** (`kilnpilot/agent.py`, `web/src/`): Deterministic 4-tool physics rollout + SOP/shift-log retrieval with optional OpenAI/Nebius LLM narrative synthesis and immutable SQLite EU AI Act / ISO 27001 audit logging.
+
+## Architectural Decisions & Constraints
+- **Zero Python third-party runtime dependencies**: Backend uses Python 3.11+ stdlib (`http.server.ThreadingHTTPServer`, `sqlite3`, `urllib.request`) so it runs directly inside the host's cached `python:3.13-slim` container (`mem_limit: 256m`) with **0 MB of extra Docker image bloat** on this disk-constrained VPS.
+- **Ephemeral frontend build (`deploy/build_web.sh`)**: React 18 + TypeScript is typechecked (`tsc --noEmit`) and bundled (`esbuild`) inside an ephemeral `node:22-slim` container into `web/dist/` (~185 KB total), immediately removing `node_modules` and `/tmp/npm-cache` so the repo stays < 3 MB on disk.
+- **Never trust client or LLM setpoints directly**: `/api/approve` always re-runs `verify_setpoint_proposal` server-side and returns HTTP `409` + logs `INTERLOCK_BLOCKED` if any of the 7 safety rules fail.
+- **Secrets**: Never write API keys to `.env` or git. Pass `OPENAI_API_KEY` or `NEBIUS_API_KEY` at runtime via `agent-secret exec`.
