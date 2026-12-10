@@ -1,3 +1,5 @@
+import { MultiVerticalPayload } from "./MultiVerticalPanel";
+
 export interface Actuators {
   kiln_feed_tph: number;
   calciner_coal_tph: number;
@@ -296,6 +298,7 @@ export interface BootstrapPayload {
     packets: OtPacket[];
   };
   recommendation: Recommendation;
+  multi_vertical: MultiVerticalPayload;
   shift_logs: Array<{
     id?: number;
     timestamp: string;

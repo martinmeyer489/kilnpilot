@@ -1,28 +1,35 @@
 # KilnPilot — Real-Data Agentic Cement & Heavy-Industry Process Copilot
 
-> **Forward-Deployed Industrial AI Showcase ("Agentic Factory OS") — 100% Real Sensor & Regulatory Data**  
-> Built on **80,882 real 1-minute rotary cement kiln SCADA rows** (20 physical PLC/AutoLab sensors), **35,040 real 15-minute heavy-industry substation smart-meter records**, **52 Oxford SFI German cement plant records**, **Bundesnetzagentur MaStR ORC waste-heat assets**, **live CEMEX Rüdersdorf eFÜ CEMS stack telemetry**, **live Open-Meteo weather**, and **live DE-LU EPEX Spot electricity prices**.
+> **Forward-Deployed Industrial AI Showcase ("Agentic Factory OS") — 134,320 Real Industrial SCADA Rows Across 3 Verticals**  
+> Built on **80,882 real 1-minute rotary cement kiln SCADA rows**, **18,398 real 2-minute pulp & paper machine sheet-break SCADA rows**, **35,040 real 15-minute heavy-industry 110 kV substation smart-meter records**, **52 Oxford SFI German cement plant records**, **Bundesnetzagentur MaStR ORC waste-heat assets**, **live CEMEX Rüdersdorf eFÜ CEMS stack telemetry**, **live Open-Meteo weather**, and **live DE-LU EPEX Spot electricity prices**.
 
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B_(Zero--Dep_Core)-3776ab?style=flat-square&logo=python&logoColor=white)
 ![React + TypeScript](https://img.shields.io/badge/Frontend-React_18_%2B_TypeScript-38bdf8?style=flat-square&logo=react&logoColor=black)
-![Real Sensor Rows](https://img.shields.io/badge/Real_Industrial_Telemetry-115%2C922_SCADA_Rows-10b981?style=flat-square)
+![Real Sensor Rows](https://img.shields.io/badge/Real_Industrial_Telemetry-134%2C320_SCADA_Rows-10b981?style=flat-square)
 ![Compliance](https://img.shields.io/badge/Governance-EU_AI_Act_Art.14_%7C_17._BImSchV_%7C_EN_197--1-f59e0b?style=flat-square)
 
 ![KilnPilot Real-Data Operator Control Room](docs/control-room-preview.png)
 
 ---
 
-## 7 Real Industrial Data Sources (Zero Synthetic Sensor Streams)
+## 8 Real Industrial Data Sources (Zero Synthetic Sensor Streams)
 
 | # | Industrial Data Layer | Real Dataset / Live Feed | Volume / Scope | License / Source |
 |---|---|---|---|---|
 | **1** | **Rotary Kiln & 5-Stage Preheater/Calciner SCADA** | `data/cement_kiln_scada_2024.csv.gz` — Raw `GB18030`-encoded factory DCS historian export (`2024-03-10` → `2024-05-11`, ~6,500 t/d dry-process clinker line) | **80,882** 1-min rows × **20** real physical PLC & AutoLab sensors | Boost-1.0 ([Zhang & Hao, YSU](https://github.com/YSUzzp/CementCalcinationProcessData)) |
-| **2** | **Heavy-Industry 15-Min Substation Smart-Meter SCADA** | `data/industrial_substation_15m_scada.csv.gz` — Active/reactive power (`kWh`, `kVarh`), power factor (`%`), `tCO₂`, and load regime (`Light` / `Medium` / `Maximum`) | **35,040** 15-min intervals (full operational year) | CC BY 4.0 ([UCI #851 — DAEWOO Steel](https://archive.ics.uci.edu/dataset/851/steel+industry+energy+consumption)) |
-| **3** | **German Cement Plant Asset Register** | `data/german_cement_plants_sfi.json` — Integrated dry kilns & decoupled grinding plants across Germany (incl. `GACTDEU0012` CEMEX Rüdersdorf 2.5 Mt/yr & `GACTDEU0013` Eisenhüttenstadt 2.0 Mt/yr) | **52** German cement plants (from 3,117 global assets) | CC0 Public Domain ([University of Oxford SFI, Zenodo 8408245](https://zenodo.org/records/8408245)) |
-| **4** | **Live German Electricity Spot Market & Carbon** | Sibling `de-energy-live` microservice (`127.0.0.1:8090`) + Fraunhofer ISE Energy-Charts (`api.energy-charts.info/price?bzn=DE-LU`) | **96** × 15-min daily `DE-LU` EPEX Spot `€/MWh` + `gCO₂/kWh` | CC BY 4.0 (SMARD / Bundesnetzagentur / Fraunhofer ISE) |
-| **5** | **Registered Plant Waste-Heat ORC Generators** | `data/ruedersdorf_mastr_assets.json` + local Bundesnetzagentur MaStR SQLite index for `ABR909052687248` (`CEMEX Zement GmbH`, `15562 Rüdersdorf`) | **6 × 200 kW** (`1.20 MW`) ORC units (`SEE922838907293`..`SEE927740528307`) + `IKW Rüdersdorf` | Official Register (Bundesnetzagentur MaStR) |
-| **6** | **Live Plant Stack CEMS Portal (`eFÜ`)** | Live HTTP byte-stream probe to CEMEX Rüdersdorf's legacy eFÜ CEMS servlet (`efue.de/.../line1_tag`) + official **17. BImSchV** daily permit limits | Live `1150×665` PNG servlet stream + 7 regulated pollutants (`NOx <= 200 mg/Nm³`) | Public Regulatory Disclosure (§ 23 17. BImSchV) |
-| **7** | **Live Site Meteorology** | Open-Meteo API at CEMEX Rüdersdorf kiln coordinates (`52.4904°N, 13.8393°E`) | Live 15-min ambient `°C`, `% RH`, `hPa`, `km/h` wind | CC BY 4.0 (`api.open-meteo.com`) |
+| **2** | **Pulp & Paper Machine Sheet-Break SCADA** | `data/paper_mill_scada_sample.csv.gz` — Real pulp-and-paper manufacturing mill DCS channels (couch vacuum, blade PSI, rotor speed, dryer steam) + binary sheet-break events (`y=1`) | **18,398** 2-min rows · **124** real sheet breaks (`82.9%` precursor recall) | Open Benchmark ([Ranjan et al., ProcessMiner, arXiv:1809.10717](https://arxiv.org/abs/1809.10717)) |
+| **3** | **Heavy-Industry 15-Min Substation Smart-Meter SCADA** | `data/industrial_substation_15m_scada.csv.gz` — Active/reactive power (`kWh`, `kVarh`), power factor (`%`), `tCO₂`, and load regime (`Light` / `Medium` / `Maximum`) | **35,040** 15-min intervals (full operational year) | CC BY 4.0 ([UCI #851 — DAEWOO Steel](https://archive.ics.uci.edu/dataset/851/steel+industry+energy+consumption)) |
+| **4** | **German Cement Plant Asset Register** | `data/german_cement_plants_sfi.json` — Integrated dry kilns & decoupled grinding plants across Germany (incl. `GACTDEU0012` CEMEX Rüdersdorf 2.5 Mt/yr & `GACTDEU0013` Eisenhüttenstadt 2.0 Mt/yr) | **52** German cement plants (from 3,117 global assets) | CC0 Public Domain ([University of Oxford SFI, Zenodo 8408245](https://zenodo.org/records/8408245)) |
+| **5** | **Live German Electricity Spot Market & Carbon** | Sibling `de-energy-live` microservice (`127.0.0.1:8090`) + Fraunhofer ISE Energy-Charts (`api.energy-charts.info/price?bzn=DE-LU`) | **96** × 15-min daily `DE-LU` EPEX Spot `€/MWh` + `gCO₂/kWh` | CC BY 4.0 (SMARD / Bundesnetzagentur / Fraunhofer ISE) |
+| **6** | **Registered Plant Waste-Heat ORC Generators** | `data/ruedersdorf_mastr_assets.json` + local Bundesnetzagentur MaStR SQLite index for `ABR909052687248` (`CEMEX Zement GmbH`, `15562 Rüdersdorf`) | **6 × 200 kW** (`1.20 MW`) ORC units (`SEE922838907293`..`SEE927740528307`) + `IKW Rüdersdorf` | Official Register (Bundesnetzagentur MaStR) |
+| **7** | **Live Plant Stack CEMS Portal (`eFÜ`)** | Live HTTP byte-stream probe to CEMEX Rüdersdorf's legacy eFÜ CEMS servlet (`efue.de/.../line1_tag`) + official **17. BImSchV** daily permit limits | Live `1150×665` PNG servlet stream + 7 regulated pollutants (`NOx <= 200 mg/Nm³`) | Public Regulatory Disclosure (§ 23 17. BImSchV) |
+| **8** | **Live Site Meteorology** | Open-Meteo API at CEMEX Rüdersdorf kiln coordinates (`52.4904°N, 13.8393°E`) | Live 15-min ambient `°C`, `% RH`, `hPa`, `km/h` wind | CC BY 4.0 (`api.open-meteo.com`) |
+
+---
+
+## Cross-Vertical Portability: Pulp & Paper Machine Sheet-Break Guard + 110 kV Substation
+
+![Multi-Vertical Agentic Factory OS](docs/multi-vertical-preview.png)
 
 ---
 

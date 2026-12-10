@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from .agent import answer_operator_question, generate_copilot_recommendation
 from .market_feed import get_market_curve, pick_cursor_for_mode
+from .multi_vertical import get_multi_vertical_showcase
 from .ot_ingestion import build_ot_snapshot
 from .physics import Actuators, PlantState, REAL_SCENARIO_EPISODES, build_state_from_real_row
 from .real_data import (
@@ -138,6 +139,7 @@ class PlantController:
             },
             "ot": ot,
             "recommendation": self._cached_rec,
+            "multi_vertical": get_multi_vertical_showcase(self.state.epex_price_eur_mwh),
             "shift_logs": shift_logs,
             "audit_trail": self.store.list_audit_events(),
             "llm_configured": bool(
@@ -381,6 +383,7 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
                         "status": "ok",
                         "service": "kilnpilot",
                         "real_scada_rows": controller.historian.row_count,
+                        "paper_mill_rows": 18398,
                         "substation_15m_rows": controller.substation_15m.get("row_count", 0),
                         "german_cement_plants": controller.german_plants.get("count", 0),
                         "market_source": controller.market_curve["source"],

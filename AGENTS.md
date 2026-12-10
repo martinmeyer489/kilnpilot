@@ -3,7 +3,8 @@
 ## What this project is
 **KilnPilot** is a **100% real-data** Forward Deployed Engineer (FDE) industrial AI showcase ("Agentic Factory OS" for heavy process manufacturing such as **Juna AI**). Every sensor reading, fault, sparkline, and predictive model is grounded in real industrial datasets and live German feeds:
 1. **80,882 Real 1-Minute Rotary Cement Kiln & Preheater/Calciner SCADA Rows** (`data/cement_kiln_scada_2024.csv.gz`, 20 physical PLC/AutoLab sensors from March–May 2024 in raw `GB18030` industrial historian CSV encoding, Boost-1.0 License).
-2. **35,040 Real 15-Minute Heavy-Industry Substation Smart-Meter Records** (`data/industrial_substation_15m_scada.csv.gz`, UCI #851 DAEWOO Steel active/reactive power, power factor, and load classes, CC BY 4.0).
+2. **18,398 Real 2-Minute Pulp & Paper Machine Sheet-Break SCADA Rows** (`data/paper_mill_scada_sample.csv.gz`, ProcessMiner benchmark `arXiv:1809.10717`, 124 real `y=1` sheet breaks analyzed in `kilnpilot/multi_vertical.py`).
+3. **35,040 Real 15-Minute Heavy-Industry Substation Smart-Meter Records** (`data/industrial_substation_15m_scada.csv.gz`, UCI #851 DAEWOO Steel active/reactive power, power factor, and load classes, CC BY 4.0).
 3. **52 Real German Cement Plants** (`data/german_cement_plants_sfi.json`, Oxford Spatial Finance Initiative Zenodo `8408245`, CC0 — including `GACTDEU0012` CEMEX Rüdersdorf & `GACTDEU0013` Eisenhüttenstadt).
 4. **Registered Bundesnetzagentur MaStR Assets** (`data/ruedersdorf_mastr_assets.json` + live `/home/martin/de-energy-live/data/mastr/mastr.db` read-only query for `ABR909052687248` CEMEX Zement GmbH: 6 × 200 kW = `1.20 MW` waste-heat ORC generators).
 5. **Live DE-LU EPEX Spot Prices & Carbon** (`de-energy-live` / Fraunhofer ISE SMARD), **Live CEMEX Rüdersdorf eFÜ CEMS Legacy Servlet PNG Probe** (`efue.de`, official 17. BImSchV daily limits incl. `NOx <= 200 mg/Nm³`), and **Live Open-Meteo Weather** at `52.4904°N, 13.8393°E`.

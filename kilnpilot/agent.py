@@ -28,7 +28,7 @@ NEBIUS_CHAT_URL = os.environ.get(
 NEBIUS_MODEL = os.environ.get(
     "KILNPILOT_LLM_MODEL", "Qwen/Qwen3-235B-A22B-Instruct-2507"
 )
-_LLM_BREAKER: dict[str, Any] = {"open": False, "reason": ""}
+_LLM_BREAKER: dict[str, Any] = {"open_until": 0.0, "reason": ""}
 
 
 def _resolve_llm_config() -> tuple[str, str, str]:
@@ -47,7 +47,7 @@ def _call_live_llm(system_prompt: str, user_payload: str, timeout_s: float = 9.0
     api_key, chat_url, model_name = _resolve_llm_config()
     if not api_key:
         return None, None
-    if _LLM_BREAKER["open"]:
+    if time.time() < _LLM_BREAKER["open_until"]:
         return None, _LLM_BREAKER["reason"]
 
     body = json.dumps(
@@ -80,7 +80,7 @@ def _call_live_llm(system_prompt: str, user_payload: str, timeout_s: float = 9.0
     except urllib.error.HTTPError as exc:
         reason = f"fallback (HTTP {exc.code})"
         if exc.code in (400, 401, 402, 403, 404):
-            _LLM_BREAKER["open"] = True
+            _LLM_BREAKER["open_until"] = time.time() + 300.0  # 5-minute cooldown instead of permanent lock
             _LLM_BREAKER["reason"] = reason
         return None, reason
     except Exception as exc:

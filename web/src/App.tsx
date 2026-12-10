@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { EpexMarketChart, MiniSparkline, RealHistorianChart, TrajectoryChart } from "./Charts";
+import { MultiVerticalPanel } from "./MultiVerticalPanel";
 import { SynopticFlow } from "./SynopticFlow";
 import { Actuators, BootstrapPayload, VerificationResult } from "./types";
 
-type TabId = "control" | "workbench" | "provenance";
+type TabId = "control" | "workbench" | "multivertical" | "provenance";
 
 export const App: React.FC = () => {
   const [data, setData] = useState<BootstrapPayload | null>(null);
@@ -22,6 +23,7 @@ export const App: React.FC = () => {
   const [shiftAuthor, setShiftAuthor] = useState("J. Weber (Leitstand)");
   const [shiftArea, setShiftArea] = useState("Pyroprocessing");
   const [shiftNote, setShiftNote] = useState("");
+  const simAbortRef = useRef<AbortController | null>(null);
 
   const applyBundle = (bundle: BootstrapPayload, toast?: string) => {
     setData(bundle);
@@ -90,14 +92,26 @@ export const App: React.FC = () => {
     const next = { ...draftActuators, [key]: value };
     setDraftActuators(next);
     setIsCustomWhatIf(true);
-    const res = await fetch("/api/simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ actuators: next }),
-    });
-    if (res.ok) {
-      const preview = await res.json();
-      setLiveVer(preview.verification);
+    if (simAbortRef.current) {
+      simAbortRef.current.abort();
+    }
+    const ctrl = new AbortController();
+    simAbortRef.current = ctrl;
+    try {
+      const res = await fetch("/api/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actuators: next }),
+        signal: ctrl.signal,
+      });
+      if (res.ok) {
+        const preview = await res.json();
+        setLiveVer(preview.verification);
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") {
+        setBanner(`Simulation preview error: ${String(err)}`);
+      }
     }
   };
 
@@ -346,13 +360,16 @@ export const App: React.FC = () => {
       <div className="tabs-row">
         <div className="tab-group">
           <button className={`tab-btn ${activeTab === "control" ? "active" : ""}`} onClick={() => setActiveTab("control")}>
-            1. Control Room &amp; Safety Gate
+            1. Cement Kiln Control Room
           </button>
           <button className={`tab-btn ${activeTab === "workbench" ? "active" : ""}`} onClick={() => setActiveTab("workbench")}>
-            2. FDE Workbench: 20 Real SCADA Tags ({ot.summary.good_tags}/20 Good) &amp; System-ID
+            2. FDE Workbench: 20 Kiln Tags ({ot.summary.good_tags}/20 Good) &amp; System-ID
+          </button>
+          <button className={`tab-btn ${activeTab === "multivertical" ? "active" : ""}`} onClick={() => setActiveTab("multivertical")}>
+            3. Multi-Vertical OS (Paper Mill 18.4k + Steel 110kV 35k)
           </button>
           <button className={`tab-btn ${activeTab === "provenance" ? "active" : ""}`} onClick={() => setActiveTab("provenance")}>
-            3. Real Data Sources (MaStR · eFÜ CEMS · 35k Substation · 52 DE Plants · Audit)
+            4. German Registers (MaStR · eFÜ · 52 Plants) &amp; Audit
           </button>
         </div>
         <div className="mono" style={{ fontSize: 11.3, color: "#8b9bb4" }}>
@@ -822,7 +839,14 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: REAL DATA PROVENANCE, SUBSTATION 15M, OXFORD 52 PLANTS & AUDIT */}
+      {/* TAB 3: MULTI-VERTICAL AGENTIC FACTORY OS (PULP & PAPER + 110 KV STEEL SUBSTATION) */}
+      {activeTab === "multivertical" && (
+        <div style={{ marginTop: 12 }}>
+          <MultiVerticalPanel data={data.multi_vertical} />
+        </div>
+      )}
+
+      {/* TAB 4: REAL DATA PROVENANCE, SUBSTATION 15M, OXFORD 52 PLANTS & AUDIT */}
       {activeTab === "provenance" && (
         <div className="control-grid">
           <div>
