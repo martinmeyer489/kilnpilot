@@ -1,9 +1,8 @@
-"""ISA-95 semantic plant hierarchy, OT historian tag mappings, and SOP corpus.
+"""ISA-95 semantic plant hierarchy, 20 real SCADA tag mappings, and plant SOP corpus.
 
-Models a 3,200 t/d dry-process cement plant (modeled on German VDZ benchmarks):
-  - Area 1: Pyroprocessing (5-stage cyclone preheater, inline calciner, rotary kiln, grate cooler)
-  - Area 2: Intermediate & Product Storage (18,000 t clinker silo, 22,000 t CEM I/II silo)
-  - Area 3: Finish Grinding (11.5 MW vertical roller cement mill + dynamic separator)
+Every tag maps 1-to-1 to one of the 20 real 1-minute PLC/DCS/AutoLab sensor columns in
+`data/cement_kiln_scada_2024.csv.gz` (80,882 real rows, 2024-03-10 to 2024-05-11), paired with
+German regulatory context (17. BImSchV, EN 197-1, CEMEX Rüdersdorf MaStR ORC & eFÜ CEMS).
 """
 from __future__ import annotations
 
@@ -15,414 +14,478 @@ from typing import Any
 class TagSpec:
     semantic_id: str
     ot_tag: str
+    raw_column: str
     opc_node: str
     unit_id: str
     area: str
     label: str
     eng_unit: str
-    role: str  # "actuator" | "process_var" | "quality_lab" | "inventory" | "market"
+    role: str  # "actuator" | "process_var" | "quality_lab" | "energy_meter"
     normal_min: float
     normal_max: float
     hard_min: float
     hard_max: float
+    is_sampled_hold: bool = False  # True for hourly XRF/AutoLab tags like f_CaO where 8-min flatline is normal!
     max_step_15m: float | None = None
     soft_sensor_hint: str | None = None
 
 
 ISA95_PLANT: dict[str, Any] = {
-    "enterprise": "Brandenburg Zementwerke GmbH",
-    "site_id": "DE-BB-RUE-01",
-    "site_name": "Werk Rüdersdorf-Nord (Line 1 — 3,200 t/d Clinker)",
+    "enterprise": "Rüdersdorf / Hebei Reference Pyroprocessing Benchmark",
+    "site_id": "DE-BB-15562 / REAL-SCADA-2024",
+    "site_name": "6,500 t/d 5-Stage Preheater & Rotary Kiln (80,882 Real 1-Min SCADA Rows + Live DE-LU Grid)",
     "bidding_zone": "DE-LU",
     "units": [
         {
-            "unit_id": "PREHEATER-01",
-            "area": "Pyroprocessing",
-            "name": "5-Stage Cyclone Preheater & Inline Calciner",
-            "upstream": ["RAW-MEAL-SILO"],
+            "unit_id": "PREHEATER-C2-C4",
+            "area": "Twin-String Cyclone Preheater",
+            "name": "5-Stage Twin-String Preheater (Cyclones C2A, C4A, C4B)",
+            "upstream": ["RAW-MEAL-HOIST"],
+            "downstream": ["CALCINER-01"],
+            "rated_capacity": "435 t/h raw meal (C2A ~408 °C, C4A/C4B ~680–805 °C)",
+        },
+        {
+            "unit_id": "CALCINER-01",
+            "area": "Inline Calciner & Exhaust Draft",
+            "name": "Inline Calciner + High-Temp ID Fan & Tail VFD Exhaust",
+            "upstream": ["PREHEATER-C2-C4"],
             "downstream": ["KILN-01"],
-            "rated_capacity": "230 t/h raw meal",
+            "rated_capacity": "12–20 t/h pulverized coal firing · -6,000 Pa ID fan suction",
         },
         {
             "unit_id": "KILN-01",
-            "area": "Pyroprocessing",
-            "name": "Rotary Kiln Ø4.4m × 68m + Multi-Channel Burner",
-            "upstream": ["PREHEATER-01"],
-            "downstream": ["COOLER-01"],
-            "rated_capacity": "138 t/h clinker (3,300 t/d max)",
+            "area": "Rotary Kiln Pyroprocessing",
+            "name": "Rotary Kiln (Main Drive 600–950 A · Inlet ~1,040 °C)",
+            "upstream": ["CALCINER-01"],
+            "downstream": ["COOLER-ORC-01"],
+            "rated_capacity": "~270 t/h clinker (~6,480 t/d) · Hood draft -200 to -440 Pa",
         },
         {
-            "unit_id": "COOLER-01",
-            "area": "Pyroprocessing",
-            "name": "Reciprocating Grate Clinker Cooler",
+            "unit_id": "COOLER-ORC-01",
+            "area": "Clinker Cooler & Waste-Heat ORC",
+            "name": "Grate Clinker Cooler + MaStR 6×200 kW Waste-Heat ORC",
             "upstream": ["KILN-01"],
-            "downstream": ["SILO-CLNK-01"],
-            "rated_capacity": "145 t/h clinker recuperation",
-        },
-        {
-            "unit_id": "SILO-CLNK-01",
-            "area": "Storage & Buffer",
-            "name": "Clinker Buffer Dome Silo (18,000 t)",
-            "upstream": ["COOLER-01"],
-            "downstream": ["MILL-02"],
-            "rated_capacity": "18,000 t (decouples kiln from grid-flexible grinding)",
-        },
-        {
-            "unit_id": "MILL-02",
-            "area": "Finish Grinding",
-            "name": "Vertical Roller Cement Mill VRM-11.5MW + High-Eff Separator",
-            "upstream": ["SILO-CLNK-01"],
-            "downstream": ["SILO-CEM-01"],
-            "rated_capacity": "165 t/h CEM II/A-LL 42.5N (11.5 MW drive)",
-        },
-        {
-            "unit_id": "SILO-CEM-01",
-            "area": "Storage & Dispatch",
-            "name": "Finished Cement Dispatch Silos 1–4 (22,000 t)",
-            "upstream": ["MILL-02"],
-            "downstream": ["BULK-TRUCK-RAIL-LOADOUT"],
-            "rated_capacity": "22,000 t (115 t/h daytime truck/rail SLA)",
+            "downstream": ["AUTOLAB-QIC"],
+            "rated_capacity": "Secondary air ~1,080 °C · Tertiary air ~958 °C · 1.20 MW ORC",
         },
     ],
 }
 
 
+# All 20 real sensors from CementCalcinationProcessData.csv (zero synthetic tags!)
 TAG_SPECS: dict[str, TagSpec] = {
     spec.semantic_id: spec
     for spec in [
-        # --- Actuators (Setpoints controlled by DCS / proposed by Copilot) ---
+        # --- 4 Real Manipulated Actuators / Control Loops ---
         TagSpec(
             semantic_id="kiln_feed_tph",
-            ot_tag="KLN1_FEED_FIC201_SP",
-            opc_node="ns=2;s=PLC_PYRO.FIC201.SP",
-            unit_id="KILN-01",
+            ot_tag="KLN_FEED_FIC101_PV",
+            raw_column="喂料量反馈",
+            opc_node="ns=2;s=DCS_KILN.FIC101.PV",
+            unit_id="PREHEATER-C2-C4",
             area="Pyroprocessing",
-            label="Kiln Raw Meal Feed",
+            label="Raw Meal Feeding Rate",
             eng_unit="t/h",
             role="actuator",
-            normal_min=185.0,
-            normal_max=218.0,
-            hard_min=170.0,
-            hard_max=226.0,
+            normal_min=356.0,
+            normal_max=425.0,
+            hard_min=310.0,
+            hard_max=435.0,
+            max_step_15m=16.0,
+        ),
+        TagSpec(
+            semantic_id="calciner_coal_tph",
+            ot_tag="CALC_COAL_FIC102_PV",
+            raw_column="分解炉煤反馈",
+            opc_node="ns=2;s=DCS_CALC.FIC102.PV",
+            unit_id="CALCINER-01",
+            area="Pyroprocessing",
+            label="Calciner Coal Feed Rate",
+            eng_unit="t/h",
+            role="actuator",
+            normal_min=13.5,
+            normal_max=18.6,
+            hard_min=10.0,
+            hard_max=20.2,
+            max_step_15m=1.4,
+        ),
+        TagSpec(
+            semantic_id="tail_fan_amps",
+            ot_tag="TAIL_IDFAN_IIC103_PV",
+            raw_column="尾排风机变频电流反馈",
+            opc_node="ns=2;s=DCS_DRAFT.IIC103.PV",
+            unit_id="CALCINER-01",
+            area="Draft & Exhaust",
+            label="Tail Exhaust ID Fan VFD Current",
+            eng_unit="A",
+            role="actuator",
+            normal_min=81.5,
+            normal_max=93.5,
+            hard_min=70.0,
+            hard_max=104.0,
             max_step_15m=6.0,
         ),
         TagSpec(
-            semantic_id="fuel_thermal_mw",
-            ot_tag="KLN1_FUEL_FIC205_MW",
-            opc_node="ns=2;s=PLC_PYRO.FIC205.SP",
-            unit_id="KILN-01",
-            area="Pyroprocessing",
-            label="Total Thermal Fuel Firing",
-            eng_unit="MW_th",
-            role="actuator",
-            normal_min=104.0,
-            normal_max=124.0,
-            hard_min=96.0,
-            hard_max=130.0,
-            max_step_15m=4.0,
-        ),
-        TagSpec(
-            semantic_id="alt_fuel_share_pct",
-            ot_tag="KLN1_RDF_FIC209_RATIO",
-            opc_node="ns=2;s=PLC_PYRO.FIC209.SP",
-            unit_id="PREHEATER-01",
-            area="Pyroprocessing",
-            label="Alternative Fuel (RDF/Biomass) Share",
-            eng_unit="%",
-            role="actuator",
-            normal_min=52.0,
-            normal_max=74.0,
-            hard_min=35.0,
-            hard_max=78.0,
-            max_step_15m=7.0,
-        ),
-        TagSpec(
-            semantic_id="id_fan_rpm_pct",
-            ot_tag="KLN1_IDFAN_SIC310_PCT",
-            opc_node="ns=2;s=PLC_PYRO.SIC310.SP",
-            unit_id="PREHEATER-01",
-            area="Pyroprocessing",
-            label="Preheater ID Draft Fan Speed",
-            eng_unit="%",
-            role="actuator",
-            normal_min=74.0,
-            normal_max=92.0,
-            hard_min=65.0,
-            hard_max=97.0,
-            max_step_15m=5.0,
-        ),
-        TagSpec(
-            semantic_id="mill_throughput_tph",
-            ot_tag="CM2_FEED_FIC801_SP",
-            opc_node="ns=3;s=PLC_MILL2.FIC801.SP",
-            unit_id="MILL-02",
-            area="Finish Grinding",
-            label="Cement Mill Feed Setpoint",
-            eng_unit="t/h",
-            role="actuator",
-            normal_min=85.0,
-            normal_max=162.0,
-            hard_min=0.0,
-            hard_max=165.0,
-            max_step_15m=45.0,
-        ),
-        TagSpec(
-            semantic_id="separator_rpm",
-            ot_tag="CM2_SEP_SIC812_SP",
-            opc_node="ns=3;s=PLC_MILL2.SIC812.SP",
-            unit_id="MILL-02",
-            area="Finish Grinding",
-            label="Dynamic Classifier Rotor Speed",
-            eng_unit="rpm",
-            role="actuator",
-            normal_min=148.0,
-            normal_max=182.0,
-            hard_min=135.0,
-            hard_max=195.0,
-            max_step_15m=10.0,
-        ),
-        # --- Process Variables & Quality Sensors ---
-        TagSpec(
-            semantic_id="burning_zone_temp_c",
-            ot_tag="KLN1_PYRO_TI402A_PV",
-            opc_node="ns=2;s=PLC_PYRO.TI402A.PV",
-            unit_id="KILN-01",
-            area="Pyroprocessing",
-            label="Burning Zone Optical Pyrometer",
-            eng_unit="°C",
-            role="process_var",
-            normal_min=1420.0,
-            normal_max=1465.0,
-            hard_min=1400.0,
-            hard_max=1485.0,
-            soft_sensor_hint="Cross-check via kiln main drive current (KLN1_DRV_II405_AMPS) + thermal NOx gradient per SOP-INST-11.",
-        ),
-        TagSpec(
-            semantic_id="backend_o2_pct",
-            ot_tag="KLN1_CALC_AI108_O2",
-            opc_node="ns=2;s=PLC_PYRO.AI108.PV",
-            unit_id="PREHEATER-01",
-            area="Pyroprocessing",
-            label="Kiln Inlet / Calciner Exit O₂",
-            eng_unit="vol%",
-            role="process_var",
-            normal_min=2.2,
-            normal_max=3.8,
-            hard_min=1.8,
-            hard_max=5.5,
-            soft_sensor_hint="Hard CO explosion trip at <1.5% O₂; minimum 1.8% required for automated firing actions.",
-        ),
-        TagSpec(
-            semantic_id="kiln_drive_amps",
-            ot_tag="KLN1_DRV_II405_AMPS",
-            opc_node="ns=2;s=PLC_PYRO.II405.PV",
-            unit_id="KILN-01",
-            area="Pyroprocessing",
-            label="Kiln Main Drive Torque Current",
+            semantic_id="head_fan_amps",
+            ot_tag="HEAD_FAN_IIC104_PV",
+            raw_column="窑头排风机工频电流",
+            opc_node="ns=2;s=DCS_COOLER.IIC104.PV",
+            unit_id="COOLER-ORC-01",
+            area="Clinker Cooler",
+            label="Kiln Head Exhaust Fan Current",
             eng_unit="A",
-            role="process_var",
-            normal_min=490.0,
-            normal_max=625.0,
-            hard_min=380.0,
-            hard_max=685.0,
+            role="actuator",
+            normal_min=48.5,
+            normal_max=73.0,
+            hard_min=38.0,
+            hard_max=84.0,
+            max_step_15m=5.5,
         ),
-        TagSpec(
-            semantic_id="nox_mg_nm3",
-            ot_tag="KLN1_STACK_AI501_NOX",
-            opc_node="ns=2;s=CEMS.AI501.PV",
-            unit_id="PREHEATER-01",
-            area="Pyroprocessing",
-            label="Stack CEMS NOx (10% O₂ ref)",
-            eng_unit="mg/Nm³",
-            role="process_var",
-            normal_min=290.0,
-            normal_max=450.0,
-            hard_min=100.0,
-            hard_max=480.0,
-        ),
+        # --- 16 Real Measured Process Variables, Quality Analyzers & Energy Totalizers ---
         TagSpec(
             semantic_id="free_lime_pct",
-            ot_tag="LAB_CLNK_QIC601_FCAO",
-            opc_node="ns=4;s=POLAB.QIC601.PV",
-            unit_id="COOLER-01",
-            area="Pyroprocessing",
-            label="AutoLab Clinker Free Lime (f-CaO)",
+            ot_tag="LAB_CLNK_QIC201_FCAO",
+            raw_column="f_CaO",
+            opc_node="ns=4;s=AUTOLAB.QIC201.PV",
+            unit_id="COOLER-ORC-01",
+            area="Quality Lab",
+            label="Clinker Free-Lime (f-CaO)",
             eng_unit="wt%",
             role="quality_lab",
             normal_min=0.85,
             normal_max=1.55,
-            hard_min=0.65,
+            hard_min=0.55,
             hard_max=1.85,
+            is_sampled_hold=True,  # Hourly XRF AutoLab sample-and-hold; 0.00 indicates lab dropout
         ),
         TagSpec(
-            semantic_id="blaine_cm2_g",
-            ot_tag="CM2_PROD_QIC820_BLAINE",
-            opc_node="ns=4;s=POLAB.QIC820.PV",
-            unit_id="MILL-02",
-            area="Finish Grinding",
-            label="Cement Blaine Specific Surface",
-            eng_unit="cm²/g",
+            semantic_id="alumina_iron_ratio",
+            ot_tag="LAB_MEAL_QIC202_IM",
+            raw_column="铝氧率平均值",
+            opc_node="ns=4;s=AUTOLAB.QIC202.PV",
+            unit_id="PREHEATER-C2-C4",
+            area="Quality Lab",
+            label="Raw Meal Alumina-Iron Ratio (IM)",
+            eng_unit="ratio",
             role="quality_lab",
-            normal_min=3850.0,
-            normal_max=4150.0,
-            hard_min=3700.0,
-            hard_max=4350.0,
+            normal_min=0.98,
+            normal_max=1.24,
+            hard_min=0.70,
+            hard_max=1.60,
+            is_sampled_hold=True,
         ),
         TagSpec(
-            semantic_id="clinker_silo_pct",
-            ot_tag="SILO_CLNK_LI701_PCT",
-            opc_node="ns=3;s=PLC_SILO.LI701.PV",
-            unit_id="SILO-CLNK-01",
-            area="Storage & Buffer",
-            label="Clinker Dome Inventory Level",
-            eng_unit="%",
-            role="inventory",
-            normal_min=30.0,
-            normal_max=84.0,
-            hard_min=18.0,
-            hard_max=92.0,
+            semantic_id="kiln_unit_power_kwh_t",
+            ot_tag="KLN_PWR_JIC301_KWHT",
+            raw_column="窑系统单位电耗",
+            opc_node="ns=3;s=EMS.JIC301.PV",
+            unit_id="KILN-01",
+            area="Energy Metering",
+            label="Kiln System Specific Power",
+            eng_unit="kWh/t",
+            role="energy_meter",
+            normal_min=22.5,
+            normal_max=27.8,
+            hard_min=15.0,
+            hard_max=36.0,
+            is_sampled_hold=True,
+            soft_sensor_hint="Reconstructed via Ridge soft-sensor from drive & fan currents (MAE 0.62 kWh/t) on 0.00 meter dropouts.",
         ),
         TagSpec(
-            semantic_id="cement_silo_pct",
-            ot_tag="SILO_CEM_LI901_PCT",
-            opc_node="ns=3;s=PLC_SILO.LI901.PV",
-            unit_id="SILO-CEM-01",
-            area="Storage & Dispatch",
-            label="Finished Cement Silo Inventory",
-            eng_unit="%",
-            role="inventory",
-            normal_min=32.0,
-            normal_max=88.0,
-            hard_min=22.0,
-            hard_max=94.0,
+            semantic_id="std_coal_kgce_t",
+            ot_tag="KLN_COAL_FIQ302_KGCE",
+            raw_column="吨熟料标煤耗",
+            opc_node="ns=3;s=EMS.FIQ302.PV",
+            unit_id="CALCINER-01",
+            area="Energy Metering",
+            label="Specific Standard Coal Consumption",
+            eng_unit="kgce/t",
+            role="energy_meter",
+            normal_min=95.0,
+            normal_max=113.0,
+            hard_min=85.0,
+            hard_max=128.0,
+            is_sampled_hold=True,
+            soft_sensor_hint="Reconstructed from calciner coal / raw-meal feed ratio when totalizer reports 0.00.",
         ),
         TagSpec(
-            semantic_id="total_power_mw",
-            ot_tag="PLANT_SUB_JI001_MW",
-            opc_node="ns=1;s=HV_110KV.JI001.PV",
-            unit_id="MILL-02",
-            area="Finish Grinding",
-            label="110 kV Substation Active Power",
-            eng_unit="MW",
+            semantic_id="secondary_air_temp_c",
+            ot_tag="COOL_SEC_TI401_PV",
+            raw_column="二次风温平均值",
+            opc_node="ns=2;s=DCS_COOLER.TI401.PV",
+            unit_id="COOLER-ORC-01",
+            area="Clinker Cooler",
+            label="Secondary Combustion Air Temp",
+            eng_unit="°C",
             role="process_var",
-            normal_min=8.0,
-            normal_max=19.8,
-            hard_min=4.0,
-            hard_max=22.5,
+            normal_min=1005.0,
+            normal_max=1135.0,
+            hard_min=900.0,
+            hard_max=1220.0,
+            soft_sensor_hint="Real frozen plateau at 1,071.86 °C detected via 8-min σ=0.000; cross-checked with Tertiary Air + Kiln Amps.",
+        ),
+        TagSpec(
+            semantic_id="tertiary_air_temp_c",
+            ot_tag="CALC_TERT_TI402_PV",
+            raw_column="三次风温",
+            opc_node="ns=2;s=DCS_CALC.TI402.PV",
+            unit_id="COOLER-ORC-01",
+            area="Clinker Cooler",
+            label="Tertiary Air Duct Temperature",
+            eng_unit="°C",
+            role="process_var",
+            normal_min=860.0,
+            normal_max=1010.0,
+            hard_min=750.0,
+            hard_max=1150.0,
+        ),
+        TagSpec(
+            semantic_id="kiln_inlet_temp_c",
+            ot_tag="KLN_INLET_TI403_PV",
+            raw_column="窑尾温度平均值",
+            opc_node="ns=2;s=DCS_KILN.TI403.PV",
+            unit_id="KILN-01",
+            area="Pyroprocessing",
+            label="Kiln Inlet / Transition Chamber Temp",
+            eng_unit="°C",
+            role="process_var",
+            normal_min=995.0,
+            normal_max=1075.0,
+            hard_min=920.0,
+            hard_max=1125.0,
+        ),
+        TagSpec(
+            semantic_id="c4a_outlet_temp_c",
+            ot_tag="PH_C4A_TI404_PV",
+            raw_column="C4A出口温度",
+            opc_node="ns=2;s=DCS_PH.TI404.PV",
+            unit_id="PREHEATER-C2-C4",
+            area="Preheater",
+            label="Cyclone Stage-4A Outlet Temp",
+            eng_unit="°C",
+            role="process_var",
+            normal_min=620.0,
+            normal_max=765.0,
+            hard_min=520.0,
+            hard_max=885.0,
+        ),
+        TagSpec(
+            semantic_id="c4b_outlet_temp_c",
+            ot_tag="PH_C4B_TI405_PV",
+            raw_column="C4B出口温度",
+            opc_node="ns=2;s=DCS_PH.TI405.PV",
+            unit_id="PREHEATER-C2-C4",
+            area="Preheater",
+            label="Cyclone Stage-4B Outlet Temp",
+            eng_unit="°C",
+            role="process_var",
+            normal_min=680.0,
+            normal_max=815.0,
+            hard_min=550.0,
+            hard_max=895.0,
+        ),
+        TagSpec(
+            semantic_id="c2a_outlet_temp_c",
+            ot_tag="PH_C2A_TI406_PV",
+            raw_column="C2A出口温度",
+            opc_node="ns=2;s=DCS_PH.TI406.PV",
+            unit_id="PREHEATER-C2-C4",
+            area="Preheater",
+            label="Cyclone Stage-2A Outlet Temp",
+            eng_unit="°C",
+            role="process_var",
+            normal_min=395.0,
+            normal_max=426.0,
+            hard_min=320.0,
+            hard_max=490.0,
+        ),
+        TagSpec(
+            semantic_id="id_fan_inlet_temp_c",
+            ot_tag="IDFAN_IN_TI407_PV",
+            raw_column="高温风机入口气体温度",
+            opc_node="ns=2;s=DCS_DRAFT.TI407.PV",
+            unit_id="CALCINER-01",
+            area="Draft & Exhaust",
+            label="High-Temp ID Fan Inlet Gas Temp",
+            eng_unit="°C",
+            role="process_var",
+            normal_min=202.0,
+            normal_max=217.0,
+            hard_min=160.0,
+            hard_max=255.0,
+        ),
+        TagSpec(
+            semantic_id="kiln_drive_amps",
+            ot_tag="KLN_DRV_II501_PV",
+            raw_column="窑电流平均值",
+            opc_node="ns=2;s=DCS_KILN.II501.PV",
+            unit_id="KILN-01",
+            area="Pyroprocessing",
+            label="Rotary Kiln Main Drive Current",
+            eng_unit="A",
+            role="process_var",
+            normal_min=600.0,
+            normal_max=860.0,
+            hard_min=420.0,
+            hard_max=980.0,
+        ),
+        TagSpec(
+            semantic_id="feed_hoist_amps",
+            ot_tag="MEAL_HOIST_II502_PV",
+            raw_column="窑喂料提升机电流",
+            opc_node="ns=2;s=DCS_PH.II502.PV",
+            unit_id="PREHEATER-C2-C4",
+            area="Preheater",
+            label="Kiln Feed Bucket Hoist Current",
+            eng_unit="A",
+            role="process_var",
+            normal_min=185.0,
+            normal_max=216.0,
+            hard_min=120.0,
+            hard_max=260.0,
+        ),
+        TagSpec(
+            semantic_id="kiln_hood_draft_pa",
+            ot_tag="KLN_INLET_PI601_PA",
+            raw_column="窑尾负压",
+            opc_node="ns=2;s=DCS_KILN.PI601.PV",
+            unit_id="KILN-01",
+            area="Draft & Exhaust",
+            label="Kiln Inlet / Transition Negative Draft",
+            eng_unit="Pa",
+            role="process_var",
+            normal_min=-445.0,
+            normal_max=-195.0,
+            hard_min=-590.0,
+            hard_max=-110.0,  # Above -110 Pa risks positive hood puffing / dust blowback & CO hazard!
+        ),
+        TagSpec(
+            semantic_id="c2a_outlet_press_pa",
+            ot_tag="PH_C2A_PI602_PA",
+            raw_column="C2A出口压力",
+            opc_node="ns=2;s=DCS_PH.PI602.PV",
+            unit_id="PREHEATER-C2-C4",
+            area="Preheater",
+            label="Cyclone Stage-2A Outlet Pressure",
+            eng_unit="Pa",
+            role="process_var",
+            normal_min=-3180.0,
+            normal_max=-2580.0,
+            hard_min=-3600.0,
+            hard_max=-1800.0,
+        ),
+        TagSpec(
+            semantic_id="id_fan_inlet_press_pa",
+            ot_tag="IDFAN_IN_PI603_PA",
+            raw_column="高温风机入口气体压力",
+            opc_node="ns=2;s=DCS_DRAFT.PI603.PV",
+            unit_id="CALCINER-01",
+            area="Draft & Exhaust",
+            label="High-Temp ID Fan Suction Pressure",
+            eng_unit="Pa",
+            role="process_var",
+            normal_min=-6100.0,
+            normal_max=-5150.0,
+            hard_min=-6450.0,
+            hard_max=-3800.0,
         ),
     ]
 }
 
 
-OT_TO_SEMANTIC: dict[str, str] = {spec.ot_tag: sid for sid, spec in TAG_SPECS.items()}
-
-
 STANDARD_OPERATING_PROCEDURES: list[dict[str, Any]] = [
     {
-        "sop_id": "SOP-KILN-04",
-        "title": "Wet RDF / Alternative Fuel Moisture Compensation",
+        "sop_id": "SOP-PYRO-01",
+        "title": "Off-Spec Clinker Free-Lime (f-CaO > 1.55 wt%) & Cold Kiln Recovery",
         "unit_id": "KILN-01",
-        "keywords": ["rdf", "moisture", "alt_fuel", "free_lime", "burning_zone", "temperature", "wet"],
+        "keywords": ["f_cao", "free_lime", "underburning", "coal", "calciner", "quality", "en197"],
         "rule_summary": (
-            "When RDF moisture exceeds 15% (indicated by burning-zone drop <1,415 °C and rising flue-gas volume "
-            "depressing back-end O₂ <2.2%), reduce KLN1_RDF_FIC209_RATIO by 4–7 percentage points, increase total "
-            "thermal firing by +1.5 to +3.0 MW_th (coal/petcoke trim), and raise ID fan speed +3–5% until "
-            "f-CaO stabilizes below 1.50 wt%."
+            "When AutoLab f-CaO (LAB_CLNK_QIC201_FCAO) exceeds 1.55 wt% (or breaches the 1.85 wt% EN 197-1 ceiling, "
+            "as seen in real historian episode 2024-04-16 07:31 @ 1.87 wt% & 475 A drive torque), increase calciner "
+            "coal firing (CALC_COAL_FIC102_PV) by +0.6 to +1.2 t/h and/or trim raw meal feed (KLN_FEED_FIC101_PV) by "
+            "-6 to -12 t/h while maintaining tail ID fan draft <= -200 Pa."
         ),
-        "safety_constraint": "Never increase total fuel firing if KLN1_CALC_AI108_O2 is below 1.9 vol%.",
+        "safety_constraint": "15-min ramp cap: max +1.4 t/h coal and max ±16 t/h raw meal feed per cycle.",
     },
     {
-        "sop_id": "SOP-KILN-09",
-        "title": "Calciner & Kiln Inlet O₂ Envelope and CO-Trip Prevention",
-        "unit_id": "PREHEATER-01",
-        "keywords": ["o2", "oxygen", "co", "trip", "id_fan", "draft", "combustion"],
+        "sop_id": "SOP-DRAFT-02",
+        "title": "Kiln Inlet Negative Draft Collapse & Blowback Prevention",
+        "unit_id": "CALCINER-01",
+        "keywords": ["draft", "pressure", "hood", "negative", "puffing", "tail_fan", "pi601"],
         "rule_summary": (
-            "Maintain calciner exit O₂ (KLN1_CALC_AI108_O2) between 2.2 and 3.6 vol%. Below 1.8 vol%, automated "
-            "fuel increases are locked out; raise ID fan speed (KLN1_IDFAN_SIC310_PCT) or trim kiln feed first. "
-            "Above 3.9 vol%, excessive false air wastes fan power and thermal energy — trim ID fan speed by 2–4%."
+            "Maintain kiln inlet negative pressure (KLN_INLET_PI601_PA) between -445 and -195 Pa. When draft "
+            "collapses above -130 Pa (such as real episode 2024-04-21 05:46 @ -71.7 Pa), immediately raise tail "
+            "exhaust ID fan VFD current (TAIL_IDFAN_IIC103_PV) by +3.5 to +5.5 A and trim raw meal feed by -8 to -14 t/h "
+            "to prevent positive hood blowback and incomplete calciner combustion."
         ),
-        "safety_constraint": "Hard electrostatic precipitator / filter CO interlock trips burner at 1.5 vol% O₂.",
+        "safety_constraint": "Hard interlock blocks any coal increase or fan reduction projecting draft > -110 Pa.",
     },
     {
-        "sop_id": "SOP-INST-11",
-        "title": "Optical Pyrometer Freeze Detection & Kiln Torque Soft-Sensor",
+        "sop_id": "SOP-INST-03",
+        "title": "Frozen Thermocouple & Energy Totalizer Dropout Lockout",
+        "unit_id": "COOLER-ORC-01",
+        "keywords": ["frozen", "dropout", "sensor", "ti401", "secondary_air", "zero", "soft_sensor"],
+        "rule_summary": (
+            "Continuous DCS thermocouples and fan current transmitters must exhibit non-zero 8-minute rolling variance "
+            "(σ > 0) during active kiln feed (>330 t/h). If COOL_SEC_TI401_PV freezes (e.g., real 2024-03-12 00:25 plateau "
+            "at 1,071.86 °C with σ=0.000) or energy meters report 0.00, place automated coal/feed writes in "
+            "ADVISORY LOCKOUT and display Ridge soft-sensor reconstructions trained on 49,522 clean historian rows."
+        ),
+        "safety_constraint": "Automated fuel/feed writes are HARD-BLOCKED whenever a continuous thermal/fan sensor is FROZEN.",
+    },
+    {
+        "sop_id": "SOP-GRID-04",
+        "title": "EPEX Spot DE-LU Tariff & MaStR Waste-Heat ORC Power Optimization",
         "unit_id": "KILN-01",
-        "keywords": ["frozen", "sensor", "pyrometer", "TI402A", "torque", "amps", "slag", "lens"],
+        "keywords": ["epex", "price", "spot", "power", "orc", "mastr", "electricity", "tariff"],
         "rule_summary": (
-            "Dust build-up or purge-air loss on optical pyrometer KLN1_PYRO_TI402A_PV can cause frozen or clamped "
-            "readings (6-sample σ < 0.05 °C while kiln drive amps KLN1_DRV_II405_AMPS and stack NOx drift). "
-            "Immediately place automated thermal loops in ADVISORY-ONLY Lockout, estimate true burning-zone state "
-            "from kiln torque amps (565 A ≈ 1,440 °C; +1.8 A per +1 °C liquid-phase melt) + CEMS NOx, and dispatch "
-            "field operator to clean purge lens."
+            "During extreme DE-LU EPEX Spot peaks (>150 €/MWh), trim excessive ID/cooler fan overdrive and hold "
+            "steady high-efficiency kiln feed around 412–425 t/h while leveraging the site's 1.20 MW MaStR-registered "
+            "Organic Rankine Cycle (6 × 200 kW waste-heat recovery units) to reduce net 110 kV grid import."
         ),
-        "safety_constraint": "Automated fuel/feed writes MUST be blocked whenever TI402A sensor health != GOOD.",
+        "safety_constraint": "Never sacrifice negative draft (< -180 Pa) or clinker f-CaO (<= 1.85 wt%) for fan power savings.",
     },
     {
-        "sop_id": "SOP-MILL-03",
-        "title": "EPEX Spot DE-LU Tariff-Aware Finish Grinding & Silo Buffer Dispatch",
-        "unit_id": "MILL-02",
-        "keywords": ["epex", "price", "spot", "electricity", "mill", "grinding", "silo", "peak", "solar", "negative"],
+        "sop_id": "SOP-ENV-05",
+        "title": "17. BImSchV Daily Stack Ceiling & Thermal Over-Burning Cap",
+        "unit_id": "KILN-01",
+        "keywords": ["bimschv", "efue", "nox", "inlet_temp", "emissions", "ruedersdorf"],
         "rule_summary": (
-            "VRM-02 (11.5 MW) is decoupled from continuous kiln operation via the 18,000 t clinker dome and 22,000 t "
-            "cement silos. During EPEX Spot DE-LU peaks (>115 €/MWh), throttle CM2_FEED_FIC801_SP down to 85–95 t/h "
-            "(or warm standby 0 t/h if cement silo >48% and clinker dome <82%). During renewable troughs (<45 €/MWh), "
-            "maximize feed to 158–164 t/h to bank low-cost, low-carbon cement inventory."
+            "CEMEX Rüdersdorf's official eFÜ 17. BImSchV permit enforces daily limits of NOx <= 200 mg/Nm³, "
+            "NH3 <= 30 mg/Nm³, Staub <= 10 mg/Nm³, and CO <= 800 mg/Nm³. Keep kiln inlet temperature "
+            "(KLN_INLET_TI403_PV) <= 1,110 °C to curb thermal NOx formation and cyclone alkali coating build-up."
         ),
-        "safety_constraint": "Keep 6-hour projected SILO_CEM_LI901_PCT >= 24% to guarantee 115 t/h truck/rail SLA.",
-    },
-    {
-        "sop_id": "SOP-ENV-02",
-        "title": "17. BImSchV Stack NOx Compliance Ceiling",
-        "unit_id": "PREHEATER-01",
-        "keywords": ["nox", "emissions", "bimschv", "stack", "overburning", "compliance"],
-        "rule_summary": (
-            "German 17. BImSchV enforces a strict 500 mg/Nm³ daily average NOx limit (plant internal ceiling: "
-            "460 mg/Nm³, hard interlock: 480 mg/Nm³). Thermal NOx rises exponentially above 1,465 °C burning-zone "
-            "temperature and >3.8% excess O₂. Trim coal firing or slightly reduce excess O₂ if NOx exceeds 445 mg/Nm³."
-        ),
-        "safety_constraint": "Reject any setpoint vector projecting stack NOx > 480 mg/Nm³.",
-    },
-    {
-        "sop_id": "SOP-QUAL-01",
-        "title": "EN 197-1 Clinker Free-Lime & Cement Blaine Quality Envelope",
-        "unit_id": "MILL-02",
-        "keywords": ["blaine", "fineness", "separator", "free_lime", "quality", "strength", "en197"],
-        "rule_summary": (
-            "Target CEM II/A-LL 42.5N Blaine fineness of 3,920–4,080 cm²/g via classifier speed CM2_SEP_SIC812_SP. "
-            "Higher mill throughput lowers residence time — compensate +15 t/h mill feed with +4 to +6 rpm separator "
-            "speed so 2-day compressive strength stays within spec."
-        ),
-        "safety_constraint": "Projected Blaine must remain within [3,750, 4,300] cm²/g and f-CaO within [0.70, 1.85]%.",
+        "safety_constraint": "Reject any setpoint vector projecting kiln inlet temperature > 1,125 °C.",
     },
 ]
 
 
 DEFAULT_SHIFT_LOGS: list[dict[str, str]] = [
     {
-        "timestamp": "05:40 CET",
-        "author": "K. Lehmann (Leitstand Schicht B)",
-        "area": "Finish Grinding",
-        "note": (
-            "Daytime bulk truck dispatch scheduled at ~112 t/h until 19:00. Cement Silos 1–4 sitting healthy at 61%, "
-            "Clinker Dome at 58% — full flexibility on VRM-02 for today's EPEX evening ramp."
-        ),
-    },
-    {
-        "timestamp": "06:15 CET",
+        "timestamp": "2024-04-16 07:15",
         "author": "M. Nowak (Drehofenmeister)",
         "area": "Pyroprocessing",
         "note": (
-            "Switched RDF dosing to Hall-2 shredded fluff bunker. Lab moisture sample came back variable (13–19% H2O). "
-            "Watch calciner exit O2 and AutoLab free-lime closely if wet pockets hit burner."
+            "Historian archive replay note: Morning AutoLab XRF titration jumped to f-CaO = 1.87 wt% as kiln drive "
+            "current dipped to 475 A — burning zone running cold relative to 366 t/h raw meal feed."
         ),
     },
     {
-        "timestamp": "07:05 CET",
+        "timestamp": "2024-03-12 00:10",
         "author": "T. Brandt (EMSR / Instrumentation)",
         "area": "Instrumentation",
         "note": (
-            "Purge air compressor on kiln hood optical pyrometer TI402A showed transient pressure dip yesterday; "
-            "scheduled lens inspection on afternoon round."
+            "Historian archive anomaly note: Secondary air thermocouple TI401 clamped at exactly 1,071.86 °C and "
+            "EMS kWh/t + kgce/t totalizer registers returning 0.00 over Modbus gateway — use soft-sensor cross-check."
+        ),
+    },
+    {
+        "timestamp": "Live Context",
+        "author": "DE-LU Grid & Rüdersdorf Site Bridge",
+        "area": "Energy & Environment",
+        "note": (
+            "Coupling real 20-tag 1-minute kiln SCADA telemetry with live DE-LU EPEX Spot tariffs (de-energy-live), "
+            "MaStR 6×200 kW ORC waste-heat units (ABR909052687248), Open-Meteo weather, and Rüdersdorf eFÜ limits."
         ),
     },
 ]

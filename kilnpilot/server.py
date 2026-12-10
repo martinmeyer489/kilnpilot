@@ -1,4 +1,4 @@
-"""HTTP API + Stateful Plant Session Controller + Static Control Room SPA Server."""
+"""HTTP API + Real-Data Historian Replay Controller + Static Control Room SPA Server."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -14,7 +14,13 @@ from urllib.parse import urlsplit
 from .agent import answer_operator_question, generate_copilot_recommendation
 from .market_feed import get_market_curve, pick_cursor_for_mode
 from .ot_ingestion import build_ot_snapshot
-from .physics import Actuators, PlantState, SCENARIO_PRESETS, compute_steady_physics, step_plant
+from .physics import Actuators, PlantState, REAL_SCENARIO_EPISODES, build_state_from_real_row
+from .real_data import (
+    fetch_ruedersdorf_live_context,
+    get_historian,
+    get_substation_15m_profile,
+    load_german_cement_plants,
+)
 from .safety import verify_setpoint_proposal
 from .semantic_model import export_semantic_catalog
 from .storage import RuntimeStore
@@ -26,108 +32,106 @@ DEFAULT_DB_PATH = ROOT_DIR / "data" / "runtime.db"
 
 
 class PlantController:
-    """Thread-safe controller managing the active digital twin, market cursor, and copilot state."""
+    """Thread-safe controller replaying 80,882 real 1-min SCADA rows + live German grid/site feeds."""
 
     def __init__(self, db_path: Path = DEFAULT_DB_PATH) -> None:
         self._lock = threading.Lock()
+        self.historian = get_historian()
+        self.substation_15m = get_substation_15m_profile()
+        self.german_plants = load_german_cement_plants()
+        self.site_context = fetch_ruedersdorf_live_context()
         self.store = RuntimeStore(db_path)
         self.market_curve = get_market_curve()
         self.cursor_idx = 0
-        self.history: list[dict[str, Any]] = []
-        self.state: PlantState = self._build_scenario_state("epex_evening_spike")
+        self.state: PlantState = self._load_episode_state("real_fcao_excursion_43894")
         self._cached_rec: dict[str, Any] | None = None
 
-    def _build_scenario_state(self, scenario_id: str) -> PlantState:
-        preset = SCENARIO_PRESETS.get(scenario_id) or SCENARIO_PRESETS["epex_evening_spike"]
+    def _load_episode_state(self, scenario_id: str) -> PlantState:
+        ep = REAL_SCENARIO_EPISODES.get(scenario_id) or REAL_SCENARIO_EPISODES["real_fcao_excursion_43894"]
         self.market_curve = get_market_curve()
+        self.site_context = fetch_ruedersdorf_live_context()
         slots = self.market_curve["slots"]
-        self.cursor_idx = pick_cursor_for_mode(slots, preset.get("market_cursor_override"))
-
+        self.cursor_idx = pick_cursor_for_mode(slots, ep.get("market_cursor_override"))
         slot = slots[self.cursor_idx]
-        price = float(slot["price_eur_mwh"])
-        carbon = float(slot["carbon_g_kwh"])
+        orc_mw = float(self.site_context["mastr"].get("orc_waste_heat_total_mw", 1.20))
 
-        # Ensure scenario presets highlight realistic market spreads even if live day is flat
-        if preset.get("market_cursor_override") == "peak" and price < 125.0:
-            price = max(price, 186.4)
-            carbon = max(carbon, 412.0)
-        elif preset.get("market_cursor_override") == "trough" and price > 32.0:
-            price = min(price, 11.2)
-            carbon = min(carbon, 148.0)
-
-        act: Actuators = replace(preset["actuators"])
-        dist = replace(preset["disturbances"])
-        metrics = compute_steady_physics(
-            act=act,
-            dist=dist,
-            prev_true_temp_c=float(preset["seed_temp_c"]),
-            prev_clinker_silo_pct=float(preset["clinker_silo_pct"]),
-            prev_cement_silo_pct=float(preset["cement_silo_pct"]),
-            epex_price_eur_mwh=price,
-            grid_carbon_g_kwh=carbon,
-            dt_hours=0.25,
-        )
-        base_state = PlantState(
-            step_idx=0,
-            timestamp_label=slot["label"],
-            scenario_id=preset["id"],
-            actuators=act,
-            disturbances=dist,
-            **metrics,
+        self._cached_rec = None
+        return build_state_from_real_row(
+            row_idx=int(ep["scada_row_idx"]),
+            scenario_id=ep["id"],
+            epex_price_eur_mwh=float(slot["price_eur_mwh"]),
+            grid_carbon_g_kwh=float(slot["carbon_g_kwh"]),
+            market_time_label=slot["label"],
+            orc_waste_heat_mw=orc_mw,
+            historian=self.historian,
         )
 
-        # Seed 8 historical 15-min ticks for immediate control-room trend visibility
-        hist_cur = base_state
-        self.history = []
-        for back in range(7, -1, -1):
-            slot_b = slots[(self.cursor_idx - back) % len(slots)]
-            self.history.append(
+    def _real_history_window(self, center_row_idx: int, minutes: int = 60, stride: int = 2) -> list[dict[str, Any]]:
+        """Extract trailing 60 minutes of real recorded 1-minute SCADA history straight from the CSV archive."""
+        start = max(0, center_row_idx - minutes)
+        pts: list[dict[str, Any]] = []
+        for idx in range(start, center_row_idx + 1, stride):
+            r = self.historian.get_row(idx)
+            pts.append(
                 {
-                    "step_idx": -back,
-                    "label": slot_b["label"],
-                    "burning_zone_temp_c": round(hist_cur.burning_zone_temp_c - back * 0.4, 1),
-                    "true_burning_zone_temp_c": round(hist_cur.true_burning_zone_temp_c - back * 0.6, 1),
-                    "backend_o2_pct": round(hist_cur.backend_o2_pct, 2),
-                    "free_lime_pct": round(hist_cur.free_lime_pct, 2),
-                    "nox_mg_nm3": round(hist_cur.nox_mg_nm3, 1),
-                    "total_power_mw": round(hist_cur.total_power_mw, 2),
-                    "epex_price_eur_mwh": round(
-                        base_state.epex_price_eur_mwh if back == 0 else float(slot_b["price_eur_mwh"]),
-                        2,
-                    ),
-                    "cement_silo_pct": round(hist_cur.cement_silo_pct, 1),
-                    "clinker_silo_pct": round(hist_cur.clinker_silo_pct, 1),
+                    "row_idx": idx,
+                    "timestamp": r["timestamp"][11:16],
+                    "full_timestamp": r["timestamp"],
+                    "free_lime_pct": round(r["free_lime_pct"], 2),
+                    "kiln_inlet_temp_c": round(r["kiln_inlet_temp_c"], 1),
+                    "secondary_air_temp_c": round(r["secondary_air_temp_c"], 1),
+                    "kiln_drive_amps": round(r["kiln_drive_amps"], 1),
+                    "kiln_hood_draft_pa": round(r["kiln_hood_draft_pa"], 1),
+                    "kiln_feed_tph": round(r["kiln_feed_tph"], 1),
+                    "calciner_coal_tph": round(r["calciner_coal_tph"], 2),
                 }
             )
-        self._cached_rec = None
-        return base_state
+        return pts
 
     def _compute_bundle_unlocked(self, refresh_rec: bool = False) -> dict[str, Any]:
-        ot = build_ot_snapshot(self.state)
+        ot = build_ot_snapshot(self.state, historian=self.historian)
         shift_logs = self.store.list_shift_logs()
-        feedback_mem = self.store.list_operator_feedback_memory()
         if self._cached_rec is None or refresh_rec:
             self._cached_rec = generate_copilot_recommendation(
                 state=self.state,
                 ot_snapshot=ot,
                 market_curve=self.market_curve,
                 cursor_idx=self.cursor_idx,
+                site_context=self.site_context,
                 shift_logs=shift_logs,
-                operator_feedback_memory=feedback_mem,
+                historian=self.historian,
             )
         return {
             "plant_catalog": export_semantic_catalog(),
+            "real_data_provenance": {
+                "kiln_scada_rows": self.historian.row_count,
+                "kiln_clean_train_rows": self.historian.clean_active_rows,
+                "kiln_time_range": f"{self.historian.timestamps[0]} → {self.historian.timestamps[-1]}",
+                "model_validation": self.historian.model_metrics,
+                "substation_15m": self.substation_15m,
+                "german_cement_plants": {
+                    "source": self.german_plants.get("source"),
+                    "count": self.german_plants.get("count", 0),
+                    "featured": [
+                        p
+                        for p in self.german_plants.get("plants", [])
+                        if p.get("city") in ("Rüdersdorf bei Berlin", "Eisenhüttenstadt", "Deuna", "Bernburg", "Geseke", "Lengerich")
+                    ][:8],
+                },
+                "ruedersdorf_live": self.site_context,
+            },
             "scenarios": [
                 {
-                    "id": p["id"],
-                    "title": p["title"],
-                    "badge": p["badge"],
-                    "summary": p["summary"],
+                    "id": ep["id"],
+                    "scada_row_idx": ep["scada_row_idx"],
+                    "title": ep["title"],
+                    "badge": ep["badge"],
+                    "summary": ep["summary"],
                 }
-                for p in SCENARIO_PRESETS.values()
+                for ep in REAL_SCENARIO_EPISODES.values()
             ],
             "state": self.state.metrics_dict(),
-            "history": self.history[-20:],
+            "real_history_60m": self._real_history_window(self.state.scada_row_idx, minutes=60, stride=2),
             "market": {
                 **self.market_curve,
                 "cursor_idx": self.cursor_idx,
@@ -136,7 +140,9 @@ class PlantController:
             "recommendation": self._cached_rec,
             "shift_logs": shift_logs,
             "audit_trail": self.store.list_audit_events(),
-            "llm_configured": bool(os.environ.get("NEBIUS_API_KEY", "").strip()),
+            "llm_configured": bool(
+                os.environ.get("OPENAI_API_KEY", "").strip() or os.environ.get("NEBIUS_API_KEY", "").strip()
+            ),
         }
 
     def get_bootstrap(self) -> dict[str, Any]:
@@ -144,29 +150,46 @@ class PlantController:
             return self._compute_bundle_unlocked()
 
     def switch_scenario(self, scenario_id: str) -> dict[str, Any]:
-        if scenario_id not in SCENARIO_PRESETS:
+        if scenario_id not in REAL_SCENARIO_EPISODES:
             raise ValueError(f"Unknown scenario_id: {scenario_id}")
         with self._lock:
-            self.state = self._build_scenario_state(scenario_id)
-            preset = SCENARIO_PRESETS[scenario_id]
+            self.state = self._load_episode_state(scenario_id)
+            ep = REAL_SCENARIO_EPISODES[scenario_id]
             self.store.record_audit(
-                event_type="SCENARIO_LOADED",
+                event_type="REAL_EPISODE_LOADED",
                 scenario_id=scenario_id,
                 actor="Control Room Engineer",
-                summary=f"Loaded plant scenario: {preset['title']}",
-                payload={"badge": preset["badge"]},
+                summary=f"Jumped to real SCADA Row #{ep['scada_row_idx']}: {ep['title']}",
+                payload={"scada_row_idx": ep["scada_row_idx"]},
             )
+            return self._compute_bundle_unlocked(refresh_rec=True)
+
+    def seek_real_row(self, row_idx: int) -> dict[str, Any]:
+        """Jump directly to any of the 80,882 real 1-minute SCADA rows (0 .. 80,881)."""
+        with self._lock:
+            clamped = max(0, min(self.historian.row_count - 1, int(row_idx)))
+            slot = self.market_curve["slots"][self.cursor_idx]
+            orc_mw = float(self.site_context["mastr"].get("orc_waste_heat_total_mw", 1.20))
+            self.state = build_state_from_real_row(
+                row_idx=clamped,
+                scenario_id=self.state.scenario_id,
+                epex_price_eur_mwh=float(slot["price_eur_mwh"]),
+                grid_carbon_g_kwh=float(slot["carbon_g_kwh"]),
+                market_time_label=slot["label"],
+                orc_waste_heat_mw=orc_mw,
+                historian=self.historian,
+            )
+            self._cached_rec = None
             return self._compute_bundle_unlocked(refresh_rec=True)
 
     def preview_what_if(self, actuator_overrides: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             cand = Actuators.from_mapping(self.state.actuators, actuator_overrides)
-            ot = build_ot_snapshot(self.state)
+            ot = build_ot_snapshot(self.state, historian=self.historian)
             slots = self.market_curve["slots"]
             horizon_slots = [slots[(self.cursor_idx + k) % len(slots)] for k in range(16)]
             prices_4h = [float(s["price_eur_mwh"]) for s in horizon_slots]
             carbons_4h = [float(s["carbon_g_kwh"]) for s in horizon_slots]
-            # Anchor step-0 price to active state price
             prices_4h[0] = self.state.epex_price_eur_mwh
             carbons_4h[0] = self.state.grid_carbon_g_kwh
             ver = verify_setpoint_proposal(
@@ -175,6 +198,7 @@ class PlantController:
                 tag_health=ot["tag_health"],
                 price_horizon_4h=prices_4h,
                 carbon_horizon_4h=carbons_4h,
+                historian=self.historian,
             )
             return {
                 "candidate_actuators": cand.to_dict(),
@@ -184,7 +208,7 @@ class PlantController:
     def approve_and_execute(self, actuator_overrides: dict[str, Any], operator_note: str = "") -> tuple[bool, dict[str, Any]]:
         with self._lock:
             cand = Actuators.from_mapping(self.state.actuators, actuator_overrides)
-            ot = build_ot_snapshot(self.state)
+            ot = build_ot_snapshot(self.state, historian=self.historian)
             slots = self.market_curve["slots"]
             horizon_slots = [slots[(self.cursor_idx + k) % len(slots)] for k in range(16)]
             prices_4h = [float(s["price_eur_mwh"]) for s in horizon_slots]
@@ -198,13 +222,14 @@ class PlantController:
                 tag_health=ot["tag_health"],
                 price_horizon_4h=prices_4h,
                 carbon_horizon_4h=carbons_4h,
+                historian=self.historian,
             )
             if not ver["approved_to_stage"]:
                 self.store.record_audit(
                     event_type="INTERLOCK_BLOCKED",
                     scenario_id=self.state.scenario_id,
                     actor="Deterministic Safety Gate",
-                    summary=f"Blocked unsafe PLC write: {'; '.join(ver['blocked_reasons'])}",
+                    summary=f"Blocked unsafe DCS write @ Row #{self.state.scada_row_idx}: {'; '.join(ver['blocked_reasons'])}",
                     payload={"candidate": cand.to_dict(), "blocked_reasons": ver["blocked_reasons"]},
                 )
                 return False, {
@@ -216,77 +241,83 @@ class PlantController:
             prev_act = self.state.actuators.to_dict()
             new_act = cand.to_dict()
             changed_desc = ", ".join(
-                f"{k}: {prev_act[k]:.1f}→{new_act[k]:.1f}"
+                f"{k}: {prev_act[k]:.2f}→{new_act[k]:.2f}"
                 for k in prev_act
                 if abs(new_act[k] - prev_act[k]) > 0.05
-            ) or "steady trim confirmed"
+            ) or "steady setpoints confirmed"
 
-            # Advance 15-min control cycle with approved actuators
-            self._advance_step_unlocked(new_actuators=cand)
-            note_suffix = f" (Note: {operator_note.strip()})" if operator_note.strip() else ""
+            # Apply empirical 15-min ARX response on top of current state and advance market slot
+            proj_1h = ver["impact"]["projected_1h"]
+            self.cursor_idx = (self.cursor_idx + 1) % len(slots)
+            next_slot = slots[self.cursor_idx]
+            next_row_idx = min(self.historian.row_count - 1, self.state.scada_row_idx + 15)
+            next_base = build_state_from_real_row(
+                row_idx=next_row_idx,
+                scenario_id=self.state.scenario_id,
+                epex_price_eur_mwh=float(next_slot["price_eur_mwh"]),
+                grid_carbon_g_kwh=float(next_slot["carbon_g_kwh"]),
+                market_time_label=next_slot["label"],
+                orc_waste_heat_mw=self.state.orc_waste_heat_mw,
+                historian=self.historian,
+            )
+            step1 = ver["trajectory_4h"][0]
+            self.state = replace(
+                next_base,
+                actuators=cand,
+                free_lime_pct=step1["candidate_free_lime"],
+                kiln_hood_draft_pa=step1["candidate_draft_pa"],
+                kiln_inlet_temp_c=proj_1h["kiln_inlet_temp_c"],
+                net_grid_power_mw=step1["candidate_mw"],
+            )
+            self._cached_rec = None
+
+            note_suffix = f" ({operator_note.strip()})" if operator_note.strip() else ""
             self.store.record_audit(
                 event_type="PROPOSAL_APPROVED",
                 scenario_id=self.state.scenario_id,
                 actor="Shift Supervisor (Human-in-the-Loop)",
-                summary=f"Approved & wrote verified setpoints to PLC ({changed_desc}){note_suffix}",
-                payload={
-                    "previous_actuators": prev_act,
-                    "applied_actuators": new_act,
-                    "hourly_savings_eur_h": ver["impact"]["hourly_savings_eur_h"],
-                },
+                summary=f"Approved verified setpoints ({changed_desc}){note_suffix}",
+                payload={"previous": prev_act, "applied": new_act, "proj_1h": proj_1h},
             )
             return True, self._compute_bundle_unlocked(refresh_rec=True)
 
     def reject_proposal(self, reason: str) -> dict[str, Any]:
         with self._lock:
-            clean_reason = reason.strip() or "Operator elected to hold current DCS loop setpoints."
+            clean_reason = reason.strip() or "Operator elected to continue monitoring real DCS trajectory."
             self.store.record_audit(
                 event_type="PROPOSAL_REJECTED",
                 scenario_id=self.state.scenario_id,
                 actor="Shift Supervisor (Human-in-the-Loop)",
-                summary=f"Rejected recommendation — {clean_reason}",
-                payload={"held_actuators": self.state.actuators.to_dict()},
+                summary=f"Rejected recommendation @ Row #{self.state.scada_row_idx} — {clean_reason}",
+                payload={"scada_row_idx": self.state.scada_row_idx},
             )
             return self._compute_bundle_unlocked(refresh_rec=False)
 
-    def _advance_step_unlocked(self, new_actuators: Actuators | None = None) -> None:
-        slots = self.market_curve["slots"]
-        self.cursor_idx = (self.cursor_idx + 1) % len(slots)
-        next_slot = slots[self.cursor_idx]
-        self.state = step_plant(
-            self.state,
-            new_actuators=new_actuators,
-            epex_price_eur_mwh=float(next_slot["price_eur_mwh"]),
-            grid_carbon_g_kwh=float(next_slot["carbon_g_kwh"]),
-            next_timestamp_label=next_slot["label"],
-        )
-        self.history.append(
-            {
-                "step_idx": self.state.step_idx,
-                "label": self.state.timestamp_label,
-                "burning_zone_temp_c": self.state.burning_zone_temp_c,
-                "true_burning_zone_temp_c": self.state.true_burning_zone_temp_c,
-                "backend_o2_pct": self.state.backend_o2_pct,
-                "free_lime_pct": self.state.free_lime_pct,
-                "nox_mg_nm3": self.state.nox_mg_nm3,
-                "total_power_mw": self.state.total_power_mw,
-                "epex_price_eur_mwh": self.state.epex_price_eur_mwh,
-                "cement_silo_pct": self.state.cement_silo_pct,
-                "clinker_silo_pct": self.state.clinker_silo_pct,
-            }
-        )
-        self._cached_rec = None
-
-    def step_simulation(self, steps: int = 1) -> dict[str, Any]:
-        n = max(1, min(8, int(steps)))
+    def step_real_historian(self, minutes: int = 15) -> dict[str, Any]:
+        """Replay actual recorded consecutive minutes from the 80,882-row SCADA CSV archive."""
+        delta_m = max(1, min(240, int(minutes)))
         with self._lock:
-            for _ in range(n):
-                self._advance_step_unlocked(new_actuators=None)
-            self.store.record_audit(
-                event_type="SIMULATION_STEP",
+            slots = self.market_curve["slots"]
+            if delta_m >= 15:
+                self.cursor_idx = (self.cursor_idx + max(1, delta_m // 15)) % len(slots)
+            slot = slots[self.cursor_idx]
+            next_row = (self.state.scada_row_idx + delta_m) % self.historian.row_count
+            orc_mw = float(self.site_context["mastr"].get("orc_waste_heat_total_mw", 1.20))
+            self.state = build_state_from_real_row(
+                row_idx=next_row,
                 scenario_id=self.state.scenario_id,
-                actor="Plant Clock (+15m)",
-                summary=f"Advanced plant telemetry +{n * 15} min to {self.state.timestamp_label} (EPEX {self.state.epex_price_eur_mwh:.1f} €/MWh).",
+                epex_price_eur_mwh=float(slot["price_eur_mwh"]),
+                grid_carbon_g_kwh=float(slot["carbon_g_kwh"]),
+                market_time_label=slot["label"],
+                orc_waste_heat_mw=orc_mw,
+                historian=self.historian,
+            )
+            self._cached_rec = None
+            self.store.record_audit(
+                event_type="HISTORIAN_REPLAY_STEP",
+                scenario_id=self.state.scenario_id,
+                actor="Real SCADA Replay",
+                summary=f"Replayed +{delta_m} min in 2024 SCADA archive → Row #{next_row} ({self.state.scada_timestamp}).",
             )
             return self._compute_bundle_unlocked(refresh_rec=True)
 
@@ -299,7 +330,7 @@ class PlantController:
                 event_type="SHIFT_LOG_INGESTED",
                 scenario_id=self.state.scenario_id,
                 actor=entry["author"],
-                summary=f"Ingested unstructured shift handover note ({entry['area']}): {note.strip()[:90]}",
+                summary=f"Ingested shift handover note ({entry['area']}): {note.strip()[:90]}",
             )
             return self._compute_bundle_unlocked(refresh_rec=True)
 
@@ -308,14 +339,13 @@ class PlantController:
             raise ValueError("Question cannot be empty")
         with self._lock:
             bundle = self._compute_bundle_unlocked(refresh_rec=False)
-            ans = answer_operator_question(
+            return answer_operator_question(
                 question=question,
                 state=self.state,
                 ot_snapshot=bundle["ot"],
                 recommendation=bundle["recommendation"],
-                shift_logs=bundle["shift_logs"],
+                site_context=self.site_context,
             )
-            return ans
 
 
 def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST_DIR):
@@ -350,9 +380,13 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
                     {
                         "status": "ok",
                         "service": "kilnpilot",
+                        "real_scada_rows": controller.historian.row_count,
+                        "substation_15m_rows": controller.substation_15m.get("row_count", 0),
+                        "german_cement_plants": controller.german_plants.get("count", 0),
                         "market_source": controller.market_curve["source"],
                         "market_live": controller.market_curve["live"],
-                        "llm_configured": bool(os.environ.get("NEBIUS_API_KEY", "").strip()),
+                        "weather_live": controller.site_context["weather"]["live"],
+                        "efue_cems_live": controller.site_context["efue_cems"]["live_reachable"],
                     },
                 )
                 return
@@ -360,7 +394,6 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
                 self._send_json(200, controller.get_bootstrap())
                 return
 
-            # Serve compiled React SPA from web/dist
             rel = path.lstrip("/") or "index.html"
             target = (static_dir / rel).resolve()
             if static_dir.exists():
@@ -386,7 +419,6 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
                     if self.command != "HEAD":
                         self.wfile.write(data)
                     return
-
             self._send_json(404, {"error": "Frontend bundle not built yet"})
 
         def do_POST(self) -> None:
@@ -394,11 +426,11 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
             try:
                 body = self._read_json_body()
                 if path == "/api/scenario":
-                    res = controller.switch_scenario(str(body.get("scenario_id", "")))
-                    self._send_json(200, res)
+                    self._send_json(200, controller.switch_scenario(str(body.get("scenario_id", ""))))
+                elif path == "/api/seek":
+                    self._send_json(200, controller.seek_real_row(int(body.get("row_idx", 0))))
                 elif path == "/api/simulate":
-                    res = controller.preview_what_if(body.get("actuators") or {})
-                    self._send_json(200, res)
+                    self._send_json(200, controller.preview_what_if(body.get("actuators") or {}))
                 elif path == "/api/approve":
                     ok, res = controller.approve_and_execute(
                         body.get("actuators") or {},
@@ -406,27 +438,26 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
                     )
                     self._send_json(200 if ok else 409, res)
                 elif path == "/api/reject":
-                    res = controller.reject_proposal(str(body.get("reason", "")))
-                    self._send_json(200, res)
-                elif path == "/api/step":
-                    res = controller.step_simulation(int(body.get("steps", 1)))
-                    self._send_json(200, res)
+                    self._send_json(200, controller.reject_proposal(str(body.get("reason", ""))))
+                elif path in ("/api/step", "/api/replay"):
+                    self._send_json(200, controller.step_real_historian(int(body.get("minutes", 15))))
                 elif path == "/api/shift-log":
-                    res = controller.add_shift_note(
-                        author=str(body.get("author", "Leitstand Operator")),
-                        area=str(body.get("area", "Pyroprocessing")),
-                        note=str(body.get("note", "")),
+                    self._send_json(
+                        200,
+                        controller.add_shift_note(
+                            author=str(body.get("author", "Leitstand Operator")),
+                            area=str(body.get("area", "Pyroprocessing")),
+                            note=str(body.get("note", "")),
+                        ),
                     )
-                    self._send_json(200, res)
                 elif path == "/api/ask":
-                    res = controller.ask_copilot(str(body.get("question", "")))
-                    self._send_json(200, res)
+                    self._send_json(200, controller.ask_copilot(str(body.get("question", ""))))
                 else:
                     self._send_json(404, {"error": f"Unknown endpoint {path}"})
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
             except Exception as exc:
-                self._send_json(500, {"error": f"Internal error: {type(exc).__name__}"})
+                self._send_json(500, {"error": f"Internal error: {type(exc).__name__}: {exc}"})
 
         def log_message(self, fmt: str, *args: Any) -> None:
             if os.environ.get("KILNPILOT_QUIET") == "1":
@@ -440,5 +471,10 @@ def run_server(host: str = "0.0.0.0", port: int = 8098) -> None:
     controller = PlantController()
     handler_cls = create_http_handler(controller)
     srv = ThreadingHTTPServer((host, port), handler_cls)
-    print(f"KilnPilot Control Room listening on http://{host}:{port} (market={controller.market_curve['source']})", flush=True)
+    print(
+        f"KilnPilot Real-Data Control Room on http://{host}:{port} "
+        f"(scada_rows={controller.historian.row_count}, substation_rows={controller.substation_15m.get('row_count')}, "
+        f"market={controller.market_curve['source']})",
+        flush=True,
+    )
     srv.serve_forever()

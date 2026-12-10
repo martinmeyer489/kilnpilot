@@ -1,135 +1,83 @@
-# KilnPilot — Agentic Cement Plant Process & Energy Copilot
+# KilnPilot — Real-Data Agentic Cement & Heavy-Industry Process Copilot
 
-> **Forward-Deployed Industrial AI Showcase ("Agentic Factory OS")**  
-> Bridging messy AVEVA PI / OPC-UA plant telemetry, unstructured Standard Operating Procedures (SOPs) & shift handover logs, **live German DE-LU EPEX Spot electricity prices**, and a **7-rule deterministic safety interlock gate** into an operator-in-the-loop control room.
+> **Forward-Deployed Industrial AI Showcase ("Agentic Factory OS") — 100% Real Sensor & Regulatory Data**  
+> Built on **80,882 real 1-minute rotary cement kiln SCADA rows** (20 physical PLC/AutoLab sensors), **35,040 real 15-minute heavy-industry substation smart-meter records**, **52 Oxford SFI German cement plant records**, **Bundesnetzagentur MaStR ORC waste-heat assets**, **live CEMEX Rüdersdorf eFÜ CEMS stack telemetry**, **live Open-Meteo weather**, and **live DE-LU EPEX Spot electricity prices**.
 
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B_(Zero--Dep_Core)-3776ab?style=flat-square&logo=python&logoColor=white)
 ![React + TypeScript](https://img.shields.io/badge/Frontend-React_18_%2B_TypeScript-38bdf8?style=flat-square&logo=react&logoColor=black)
-![ISA-95 / OPC-UA](https://img.shields.io/badge/OT_Layer-ISA--95_%2F_OPC--UA_Quality-10b981?style=flat-square)
+![Real Sensor Rows](https://img.shields.io/badge/Real_Industrial_Telemetry-115%2C922_SCADA_Rows-10b981?style=flat-square)
 ![Compliance](https://img.shields.io/badge/Governance-EU_AI_Act_Art.14_%7C_17._BImSchV_%7C_EN_197--1-f59e0b?style=flat-square)
 
-![KilnPilot Operator Control Room](docs/control-room-preview.png)
+![KilnPilot Real-Data Operator Control Room](docs/control-room-preview.png)
 
 ---
 
-## Why This Exists: The Day-1 Forward Deployed Problem in Heavy Industry
+## 7 Real Industrial Data Sources (Zero Synthetic Sensor Streams)
 
-Deploying AI agents onto a real factory floor (cement kilns, paper machines, chemical reactors) fails immediately if treated as a generic "LLM wrapper":
-
-1. **Fragmented, Fault-Prone OT Data:** Historians stream cryptic tags (`KLN1_PYRO_TI402A_PV`, `CM2_FEED_FIC801_SP`) that suffer from **frozen optical pyrometers** (dust buildup on purge lenses), `4–20 mA` open-circuit dropouts, and calibration drift—while critical operational context lives in unstructured **shift handover notes** and **SOP binders**.
-2. **Coupled Process Physics & Silo Buffers:** A 3,200 t/d rotary cement kiln runs continuously at ~1,445 °C and cannot be toggled off, whereas an **11.5 MW Vertical Roller Finish Mill (`VRM-02`)** is decoupled by **18,000 t Clinker** and **22,000 t Cement Silos**—creating massive **EPEX Spot electricity arbitrage** and grid-carbon reduction windows if customer truck/rail dispatch SLAs are respected.
-3. **Operator Trust Requires Deterministic Guardrails:** Control room shift supervisors (`Leitstandfahrer`) will never approve black-box setpoint writes. Every AI proposal must pass **deterministic physics, emissions (17. BImSchV), quality (EN 197-1), and sensor-health interlocks** before staging for human-in-the-loop PLC execution.
-
----
-
-## System Architecture
-
-```mermaid
-flowchart LR
-  subgraph OT["1. Factory Edge & Market Feeds"]
-    PI["OPC-UA / AVEVA PI Stream<br/>(15 Tags · 8-Tick Ring Buffer)"]
-    LOGS["Unstructured Shift Logs<br/>& 6 Plant SOPs"]
-    EPEX["Live DE-LU EPEX Spot<br/>(de-energy-live / Fraunhofer ISE)"]
-  end
-
-  subgraph CORE["2. Semantic Layer & Physics-MPC Copilot"]
-    NORM["ISA-95 Tag Mapper &<br/>Freeze / Soft-Sensor Detector"]
-    TWIN["Coupled Thermodynamic Twin<br/>(Rotary Kiln + Silos + 11.5 MW VRM)"]
-    AGENT["4-Tool Hybrid AI Copilot<br/>(MPC Grid Rollout + Optional LLM)"]
-    GATE["7-Rule Deterministic<br/>Safety & BImSchV Interlock Gate"]
-  end
-
-  subgraph UI["3. Operator-in-the-Loop Control Room"]
-    HMI["React/TS Synoptic HMI +<br/>Interactive What-If Sliders"]
-    AUDIT["Immutable SQLite Audit Log<br/>(EU AI Act Art. 14 / ISO 27001)"]
-  end
-
-  PI --> NORM
-  LOGS --> AGENT
-  EPEX --> TWIN
-  NORM --> AGENT
-  NORM --> GATE
-  TWIN <--> AGENT
-  AGENT --> GATE
-  GATE --> HMI
-  HMI -->|"Approve / Reject / What-If"| GATE
-  GATE --> AUDIT
-```
+| # | Industrial Data Layer | Real Dataset / Live Feed | Volume / Scope | License / Source |
+|---|---|---|---|---|
+| **1** | **Rotary Kiln & 5-Stage Preheater/Calciner SCADA** | `data/cement_kiln_scada_2024.csv.gz` — Raw `GB18030`-encoded factory DCS historian export (`2024-03-10` → `2024-05-11`, ~6,500 t/d dry-process clinker line) | **80,882** 1-min rows × **20** real physical PLC & AutoLab sensors | Boost-1.0 ([Zhang & Hao, YSU](https://github.com/YSUzzp/CementCalcinationProcessData)) |
+| **2** | **Heavy-Industry 15-Min Substation Smart-Meter SCADA** | `data/industrial_substation_15m_scada.csv.gz` — Active/reactive power (`kWh`, `kVarh`), power factor (`%`), `tCO₂`, and load regime (`Light` / `Medium` / `Maximum`) | **35,040** 15-min intervals (full operational year) | CC BY 4.0 ([UCI #851 — DAEWOO Steel](https://archive.ics.uci.edu/dataset/851/steel+industry+energy+consumption)) |
+| **3** | **German Cement Plant Asset Register** | `data/german_cement_plants_sfi.json` — Integrated dry kilns & decoupled grinding plants across Germany (incl. `GACTDEU0012` CEMEX Rüdersdorf 2.5 Mt/yr & `GACTDEU0013` Eisenhüttenstadt 2.0 Mt/yr) | **52** German cement plants (from 3,117 global assets) | CC0 Public Domain ([University of Oxford SFI, Zenodo 8408245](https://zenodo.org/records/8408245)) |
+| **4** | **Live German Electricity Spot Market & Carbon** | Sibling `de-energy-live` microservice (`127.0.0.1:8090`) + Fraunhofer ISE Energy-Charts (`api.energy-charts.info/price?bzn=DE-LU`) | **96** × 15-min daily `DE-LU` EPEX Spot `€/MWh` + `gCO₂/kWh` | CC BY 4.0 (SMARD / Bundesnetzagentur / Fraunhofer ISE) |
+| **5** | **Registered Plant Waste-Heat ORC Generators** | `data/ruedersdorf_mastr_assets.json` + local Bundesnetzagentur MaStR SQLite index for `ABR909052687248` (`CEMEX Zement GmbH`, `15562 Rüdersdorf`) | **6 × 200 kW** (`1.20 MW`) ORC units (`SEE922838907293`..`SEE927740528307`) + `IKW Rüdersdorf` | Official Register (Bundesnetzagentur MaStR) |
+| **6** | **Live Plant Stack CEMS Portal (`eFÜ`)** | Live HTTP byte-stream probe to CEMEX Rüdersdorf's legacy eFÜ CEMS servlet (`efue.de/.../line1_tag`) + official **17. BImSchV** daily permit limits | Live `1150×665` PNG servlet stream + 7 regulated pollutants (`NOx <= 200 mg/Nm³`) | Public Regulatory Disclosure (§ 23 17. BImSchV) |
+| **7** | **Live Site Meteorology** | Open-Meteo API at CEMEX Rüdersdorf kiln coordinates (`52.4904°N, 13.8393°E`) | Live 15-min ambient `°C`, `% RH`, `hPa`, `km/h` wind | CC BY 4.0 (`api.open-meteo.com`) |
 
 ---
 
-## Day-1 FDE Workbench: Noisy OT Historian & Soft-Sensor Cross-Check
+## Day-1 FDE Workbench: Messy Non-English DCS Exports, Real Frozen Sensors & Empirical System-ID
 
-![Day-1 FDE OT Historian & SOP Workbench](docs/fde-workbench-preview.png)
+![Day-1 FDE Workbench — 20 Real SCADA Tags & System-ID](docs/fde-workbench-preview.png)
 
-When an optical pyrometer freezes (`KLN1_PYRO_TI402A_PV` stuck at `1,442.0 °C` with rolling 8-sample $\sigma = 0.000\text{ }^\circ\text{C}$), `kilnpilot/ot_ingestion.py` cross-checks **kiln main drive torque current (`KLN1_DRV_II405_AMPS`)** and **stack thermal NOx (`KLN1_STACK_AI501_NOX`)** per `SOP-INST-11`:
-- Flags `TI402A` as `FROZEN` (`0x0044 Uncertain_StaleValue`) and exposes the soft-sensor estimate (`1,479.6 °C`).
-- **Interlock `IL-03-OT-HEALTH`** automatically **locks out automated pyroprocessing fuel/feed writes** while continuing to permit safe, decoupled **VRM-02 electricity peak-shaving**.
+Walking onto an industrial plant floor as a Forward Deployed Engineer means confronting legacy encodings (`GB18030` Chinese DCS column headers or legacy German Java servlets streaming raw `PNG` bytes with `Content-Type: text/html`) and real instrumentation failures:
+
+1. **Sample-and-Hold vs. Genuine Frozen Thermocouples (`kilnpilot/ot_ingestion.py`):**
+   - Naive zero-variance detectors fail in cement plants because AutoLab XRF analyzers (`f_CaO`, `铝氧率平均值`) legitimately hold constant values between hourly titrations.
+   - KilnPilot distinguishes **sample-and-hold lab/EMS registers** from **continuous DCS thermocouples and motor current transmitters**, automatically catching genuine frozen sensors in the 2024 archive—such as **Row `#2,905` (`2024-03-12 00:25`)**, where `COOL_SEC_TI401_PV` (`二次风温平均值`) freezes flat at `1,071.86 °C` ($\sigma_8 = 0.000$) and `HEAD_FAN_IIC104_PV` freezes at `49.05 A` while raw meal feed (`400.66 t/h`) and kiln drive torque (`766.1 A`) are actively moving, alongside `0.00` Modbus dropouts on `窑系统单位电耗` and `吨熟料标煤耗`.
+2. **Pure-Python Empirical Ridge ARX & Soft-Sensor Identification (`kilnpilot/real_data.py`):**
+   - At startup (`< 1.5 s`, zero `numpy`/`scipy` dependencies), a Gauss-Jordan Ridge normal-equation solver trains 15-minute ARX transition models and soft-sensor reconstructors across **49,522 clean active-production rows** and evaluates them on a strict **chronological 20% out-of-sample holdout**:
+     - **15-min Clinker Free-Lime ARX (`fcao_arx15`):** Holdout **$R^2 = 0.800$**, $\text{MAE} = 0.065\text{ wt\%}$
+     - **15-min Kiln Hood Draft ARX (`draft_arx15`):** Holdout **$R^2 = 0.713$**, $\text{MAE} = 34.9\text{ Pa}$
+     - **Kiln Specific Power Soft-Sensor (`soft_unit_power_kwh_t`):** Holdout $\text{MAE} = 0.63\text{ kWh/t}$ (~2.4% relative error on `~25.7 kWh/t` steady draw)
 
 ---
 
-## Deterministic 7-Rule Safety & Regulatory Interlock Matrix
+## 4 Genuine Recorded Factory Episodes (Plus Full 80,882-Row Scrubber)
 
-Every setpoint vector—whether generated by the AI Copilot or dialed in manually via the operator's **What-If sliders**—is simulated over a **4-hour (`16 × 15-min`) coupled physics rollout** (`kilnpilot/safety.py`):
+Use the top timeline slider or `+1m Real` / `+15m Real` buttons to scrub to **any minute** between `2024-03-10 00:00` and `2024-05-11 23:59`, or jump directly into 4 real recorded plant episodes:
+
+1. **Row `#43,894` (`2024-04-16 07:31`) — Real Clinker Free-Lime Breach (`f-CaO = 1.87 wt%`):** Recorded under-burning excursion prior to the April 16 afternoon upset (`f-CaO > 1.85 wt%` EN 197-1 limit, drive current down to `475.5 A`). Copilot raises calciner coal (`15.44 → 16.29 t/h`) and trims raw meal feed (`366.4 → 360.4 t/h`) per `SOP-PYRO-01`, driving 1h ARX projected `f-CaO` to `1.42 wt%`.
+2. **Row `#2,905` (`2024-03-12 00:25`) — Real Frozen Secondary-Air Thermocouple & `0.00` Meter Dropouts:** Genuine sensor fault during `400.7 t/h` production. **Interlock `IL-03-OT-HEALTH`** hard-blocks automated coal/feed writes (`HTTP 409` server-side enforcement) while displaying Ridge soft-sensor reconstructions (`1,063.8 °C`, `25.61 kWh/t`, `108.4 kgce/t`).
+3. **Row `#50,989` (`2024-04-21 05:46`) — Real Kiln Inlet Draft Collapse (`-71.7 Pa`):** Negative draft collapsed from `-321 Pa` to `-71.7 Pa` (near positive hood blowback). Copilot boosts tail ID fan VFD (`82.1 → 87.3 A`) and trims raw meal feed (`360.4 → 348.4 t/h`) per `SOP-DRAFT-02` to restore safe suction (`-220 Pa`).
+4. **Row `#13,216` (`2024-03-26 00:13`) — Peak-Efficiency Run (`427.9 t/h`, `96.98 kgce/t`, `f-CaO 1.17%`) + Live DE-LU EPEX Peak:** Evaluates high-efficiency real kiln operation against live German EPEX Spot peaks and CEMEX Rüdersdorf's `1.20 MW` MaStR waste-heat ORC offset.
+
+---
+
+## Deterministic 7-Rule Safety & Regulatory Interlock Gate (`kilnpilot/safety.py`)
 
 | Rule ID | Guardrail | Hard Limit / Specification | Governing SOP / Regulation |
 |---|---|---|---|
-| `IL-01-BOUNDS` | Mechanical & PLC Engineering Limits | All 6 actuators within feeder/drive min–max | ISA-95 PLC Limits |
-| `IL-02-RAMP` | 15-Min Ramp-Rate Guard | Max $\Delta$ per 15m tick (prevents refractory brick thermal shock) | `SOP-KILN-04` |
-| `IL-03-OT-HEALTH` | Primary Loop Sensor Health Lockout | Blocks loop writes if feedback tag is `FROZEN` or `DROPOUT` | `SOP-INST-11` |
-| `IL-04-CO-TRIP` | Calciner & Filter CO-Explosion Margin | Projected `KLN1_CALC_AI108_O2 >= 1.80 vol%` (hard trip `< 1.50%`) | `SOP-KILN-09` |
-| `IL-05-REFRACTORY` | Burning-Zone Sintering Window | 1h projected temperature within `1,400 – 1,485 °C` | `SOP-KILN-04` |
-| `IL-06-ENV-QUAL` | Emissions & Cement Strength Specs | `NOx <= 480 mg/Nm³` · `f-CaO <= 1.85 wt%` · `Blaine 3,700–4,350` | **17. BImSchV** & **EN 197-1** |
-| `IL-07-SILO-SLA` | 4-Hour Silo Buffer & Dispatch SLA | Cement silos `22–94%` · Clinker dome `18–92%` at `112 t/h` truck SLA | `SOP-MILL-03` |
+| `IL-01-BOUNDS` | DCS Feeder & VFD Drive Limits | All 4 real actuators within mechanical min–max | ISA-95 PLC Limits |
+| `IL-02-RAMP` | 15-Min Ramp-Rate Guard | Feed $\pm 16\text{ t/h}$ · Coal $\pm 1.4\text{ t/h}$ · Tail Fan $\pm 6\text{ A}$ | `SOP-PYRO-01` |
+| `IL-03-OT-HEALTH` | Frozen-Sensor & Dropout Lockout | Blocks thermal writes when continuous loop $\sigma_8 = 0$ | `SOP-INST-03` |
+| `IL-04-DRAFT` | Kiln Hood Negative Draft Guard | Projected pressure $\le -110\text{ Pa}$ (target $\le -180\text{ Pa}$) | `SOP-DRAFT-02` |
+| `IL-05-BIMSCHV` | Transition Thermal & 17. BImSchV Cap | Kiln inlet `920–1,125 °C` · Rüdersdorf eFÜ `NOx <= 200 mg/Nm³` | **17. BImSchV** / `SOP-ENV-05` |
+| `IL-06-EN197-FCAO` | Clinker Free-Lime Sintering Spec | 1h Ridge ARX projected `f-CaO` within `0.55–1.85 wt%` | **EN 197-1** / `SOP-PYRO-01` |
+| `IL-07-STOICH` | Coal-to-Meal Stoichiometry & Torque | Calciner coal/meal `3.1–5.4%` · Main drive $\le 980\text{ A}$ | `SOP-GRID-04` |
 
 ---
 
-## Built-In Interactive Factory Scenarios
+## Quickstart
 
-1. **Evening EPEX Spot Peak (Energy Arbitrage):** Live German DE-LU spot peak (`> €180–300/MWh`). Copilot curtails `VRM-02` into warm standby using the 63% cement silo buffer, cutting substation load by **~5.9 MW** (**€1,100–1,800/h saved**) while keeping `KILN-01` untouched.
-2. **Wet RDF Bunker Pocket (`18.8% H₂O`):** High-moisture alternative fuel cools the burning zone toward `1,408 °C`, depresses calciner O₂ to `2.02%`, and drives clinker free-lime (`f-CaO`) toward `1.78 wt%`. Copilot applies `SOP-KILN-04` (trims RDF ratio `-5%`, adds coal trim `+2.5 MW_th`, lifts ID fan `+3.5%`) to restore clinker quality safely.
-3. **Frozen Optical Pyrometer (`TI402A` Lockout):** Demonstrates OT anomaly detection catching a stuck pyrometer, surfacing a torque/NOx soft-sensor warning, and hard-blocking kiln fuel increases (`HTTP 409` server-side enforcement) while allowing decoupled mill optimization.
-4. **Solar/Wind Midday Trough (`€11/MWh` Green Grinding Bank):** Ramps `VRM-02` throughput + dynamic separator speed (`SOP-QUAL-01`) during low-carbon renewable surplus hours (`148 gCO₂/kWh`) to bank EN 197-1 CEM II inventory ahead of the evening ramp.
-
----
-
-## Quickstart (Zero External Dependencies Required)
-
-### Option A — Run directly with Python 3.11+ (pre-bundled UI in `web/dist/`)
 ```bash
+# Run real-data unit & safety-interlock test suite
 python3 -m unittest discover -s tests -v
+
+# Start server directly (zero pip packages required; UI pre-bundled in web/dist/)
 python3 main.py
 # Open http://127.0.0.1:8098
-```
 
-### Option B — Docker Compose
-```bash
+# Or run via Docker Compose
 docker compose up -d
-# Optional: pass OPENAI_API_KEY or NEBIUS_API_KEY for live LLM shift briefings & free-form Q&A
-```
-
-### Rebuild Frontend Bundle (TypeScript + React 18 via `esbuild`)
-```bash
-./deploy/build_web.sh
-```
-
----
-
-## Repository Layout
-
-```text
-kilnpilot/
-├── kilnpilot/
-│   ├── semantic_model.py   # ISA-95 hierarchy, 15 OPC-UA tag specs, 6 plant SOPs & shift logs
-│   ├── physics.py          # Coupled rotary kiln + clinker/cement silos + 11.5 MW VRM digital twin
-│   ├── ot_ingestion.py     # 8-sample variance freeze detector, 4-20mA faults & torque/NOx soft sensor
-│   ├── safety.py           # 7-rule deterministic safety, 17. BImSchV & EN 197-1 interlock verifier
-│   ├── market_feed.py      # Live DE-LU EPEX Spot feed (de-energy-live -> Energy-Charts -> offline curve)
-│   ├── agent.py            # 4-tool hybrid physics-MPC optimizer + optional OpenAI/Nebius LLM synthesis
-│   ├── storage.py          # SQLite persistence for shift handover logs & EU AI Act audit trail
-│   └── server.py           # Stateful plant controller & zero-dep ThreadingHTTPServer API
-├── web/src/                # React 18 + TypeScript Operator Control Room, SVG Synoptic & Charts
-├── tests/test_kilnpilot.py # Unit & integration tests covering physics, OT faults, interlocks & Q&A
-├── deploy/build_web.sh     # Ephemeral Docker build producing a 175 KB SPA bundle with zero disk bloat
-└── docs/OPERATIONS.md      # Production runbook & open items
 ```

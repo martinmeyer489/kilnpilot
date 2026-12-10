@@ -17,6 +17,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     KILNPILOT_PORT=8098
 COPY pyproject.toml main.py ./
 COPY kilnpilot ./kilnpilot
+COPY data/*.gz data/*.json ./data/
 COPY --from=web-builder /build/dist ./web/dist
 EXPOSE 8098
 CMD ["python3", "main.py"]
