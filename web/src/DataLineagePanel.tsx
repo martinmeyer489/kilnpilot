@@ -19,6 +19,11 @@ export interface LineageSourceItem {
   how_it_is_used: string;
   status_text: string;
   raw_sample: string[];
+  data_type?: string;
+  status_category?: string;
+  data_timestamp?: string;
+  retrieved_at_utc?: string;
+  fallback_active?: boolean;
 }
 
 export interface DataLineagePayload {
@@ -30,21 +35,42 @@ export interface DataLineagePayload {
   sources: LineageSourceItem[];
 }
 
+export interface ModelComparisonEntry {
+  model: string;
+  mae: number;
+  rmse: number;
+  r2: number;
+  pi80_halfwidth?: number;
+}
+
 export interface ModelValidationMetric {
+  eligible_rows?: number;
+  sampled_rows?: number;
   train_rows: number;
   test_rows: number;
+  cv_folds?: number;
+  purge_gap_min?: number;
+  horizon_min?: number;
   test_mae: number;
   test_rmse: number;
   test_r2: number;
   baseline_type?: string;
   persistence_mae?: number | null;
   persistence_r2?: number | null;
+  mean_baseline_mae?: number | null;
+  mean_baseline_r2?: number | null;
+  pi80_halfwidth?: number;
+  pi90_halfwidth?: number;
+  pi80_empirical_coverage?: number;
+  model_comparison?: ModelComparisonEntry[];
   modeling_note?: string;
 }
 
 export interface DataLineagePanelProps {
   dataLineage?: DataLineagePayload | null;
   modelValidation?: Record<string, ModelValidationMetric> | null;
+  kilnEligibleActiveRows?: number;
+  kilnSampledModelRows?: number;
 }
 
 type FilterKey = "ALL" | OriginBadgeType;
@@ -89,10 +115,13 @@ const ORIGIN_META: Record<OriginBadgeType, OriginVisualMeta> = {
   },
 };
 
-const MODEL_DISPLAY_META: Record<string, { label: string; unit: string }> = {
+const MODEL_DISPLAY_META: Record<string, { label: string; unit: string; featured?: boolean }> = {
+  fcao_arx60: { label: "Free Lime (f_CaO) 60-min ARX (Assay Horizon)", unit: "% CaO", featured: true },
   fcao_arx15: { label: "Free Lime (f_CaO) 15-min ARX", unit: "% CaO" },
   inlet_arx15: { label: "Kiln Inlet Temp 15-min ARX", unit: "°C" },
+  inlet_arx60: { label: "Kiln Inlet Temp 60-min ARX", unit: "°C" },
   draft_arx15: { label: "Kiln Hood Draft 15-min ARX", unit: "Pa" },
+  draft_arx60: { label: "Kiln Hood Draft 60-min ARX", unit: "Pa" },
   soft_secondary_air_c: { label: "Secondary Air Soft Sensor", unit: "°C" },
   soft_unit_power_kwh_t: { label: "Unit Power Soft Sensor", unit: "kWh/t" },
   soft_std_coal_kgce_t: { label: "Specific Coal Soft Sensor", unit: "kgce/t" },
@@ -179,9 +208,41 @@ function formatInteger(value: number | null | undefined): string {
 
 function r2BadgeClass(r2: number): string {
   if (!Number.isFinite(r2)) return "pill-amber";
-  if (r2 >= 0.7) return "pill-emerald";
-  if (r2 >= 0.4) return "pill-cyan";
-  return "pill-amber";
+  if (r2 >= 0.65) return "pill-emerald";
+  if (r2 >= 0.0) return "pill-cyan";
+  return "pill-red";
+}
+
+function formatCoveragePct(cov: number | null | undefined): string {
+  if (cov === null || cov === undefined || !Number.isFinite(cov)) return "—";
+  const pct = cov <= 1.0 ? cov * 100 : cov;
+  return `${pct.toFixed(1)}%`;
+}
+
+function deriveStatusCategory(src: LineageSourceItem): { label: string; pillClass: string } {
+  const rawCat = (src.status_category || "").trim();
+  const upperCat = rawCat.toUpperCase();
+  const upperStatus = (src.status_text || "").toUpperCase();
+  const isFallback =
+    src.fallback_active === true ||
+    upperCat.includes("FALLBACK") ||
+    upperStatus.includes("FALLBACK") ||
+    upperStatus.includes("CACH") ||
+    upperStatus.includes("OFFLINE");
+
+  if (isFallback) {
+    return { label: rawCat || "Fallback", pillClass: "pill-amber" };
+  }
+  if (upperCat.includes("LIVE") || (!rawCat && src.origin_badge === "LIVE_API")) {
+    return { label: rawCat || "Live", pillClass: "pill-emerald" };
+  }
+  if (upperCat.includes("HIST") || upperCat.includes("RECORD") || (!rawCat && src.origin_badge === "RECORDED_SCADA")) {
+    return { label: rawCat || "Historical", pillClass: "pill-cyan" };
+  }
+  if (upperCat.includes("REG") || upperCat.includes("OFFICIAL") || (!rawCat && src.origin_badge === "OFFICIAL_REGISTER")) {
+    return { label: rawCat || "Official Register", pillClass: "pill-amber" };
+  }
+  return { label: rawCat || "Verified", pillClass: "pill-cyan" };
 }
 
 const DataFlowDiagram: React.FC = () => {
@@ -192,8 +253,8 @@ const DataFlowDiagram: React.FC = () => {
     border: string;
   }> = [
     {
-      title: "Kiln CSV",
-      detail: "80,882 × 1m · Hebei SCADA",
+      title: "Kiln CSV (Hebei)",
+      detail: "80,882 × 1m · 2024 Archive",
       dot: "#38bdf8",
       border: "rgba(56, 189, 248, 0.35)",
     },
@@ -222,7 +283,7 @@ const DataFlowDiagram: React.FC = () => {
       border: "rgba(245, 158, 11, 0.38)",
     },
     {
-      title: "eFÜ",
+      title: "eFÜ Stack Portal",
       detail: "CEMS PNG · 17. BImSchV",
       dot: "#f59e0b",
       border: "rgba(245, 158, 11, 0.38)",
@@ -234,8 +295,20 @@ const DataFlowDiagram: React.FC = () => {
       border: "rgba(16, 185, 129, 0.38)",
     },
     {
-      title: "EPEX Spot",
-      detail: "DE-LU €/MWh + gCO₂/kWh",
+      title: "DE Energy-Charts",
+      detail: "EPEX €/MWh + gCO₂/kWh",
+      dot: "#10b981",
+      border: "rgba(16, 185, 129, 0.38)",
+    },
+    {
+      title: "UK Elexon BMRS",
+      detail: "15s Hz · 1m BOALF Dispatch",
+      dot: "#10b981",
+      border: "rgba(16, 185, 129, 0.38)",
+    },
+    {
+      title: "DK Energinet",
+      detail: "1m Grid SCADA · Flows",
       dot: "#10b981",
       border: "rgba(16, 185, 129, 0.38)",
     },
@@ -244,7 +317,7 @@ const DataFlowDiagram: React.FC = () => {
   return (
     <div style={{ width: "100%", overflowX: "auto" }}>
       <svg
-        viewBox="0 0 1040 276"
+        viewBox="0 0 1040 318"
         style={{
           width: "100%",
           minWidth: 740,
@@ -255,7 +328,7 @@ const DataFlowDiagram: React.FC = () => {
           border: "1px solid var(--border)",
         }}
         role="img"
-        aria-label="Data flow from 8 real external sources through Python ingestion, empirical Ridge ARX and 7-rule safety gate into the 3D Control Room, Multi-Vertical OS and Audit Trail"
+        aria-label="Data flow from 10 external sources through Python ingestion, rolling-origin CV Ridge ARX and 7-rule software guardrail gate into the replay Control Room, Multi-Vertical OS and Audit Trail"
       >
         <defs>
           <marker
@@ -282,11 +355,11 @@ const DataFlowDiagram: React.FC = () => {
           </marker>
         </defs>
 
-        {/* Stage 1: 8 Real External Sources */}
+        {/* Stage 1: 10 External Sources */}
         <g transform="translate(16, 14)">
           <rect
             width="368"
-            height="248"
+            height="290"
             rx="8"
             fill="#0d1420"
             stroke="#2d4059"
@@ -300,17 +373,17 @@ const DataFlowDiagram: React.FC = () => {
             fontWeight="700"
             fontFamily="monospace"
           >
-            1 · 8 REAL EXTERNAL SOURCES
+            1 · 10 EXTERNAL DATA SOURCES
           </text>
           <text x="14" y="36" fill="#8b9bb4" fontSize="9.2" fontFamily="sans-serif">
-            3 SCADA CSVs · 3 German Registers · 2 Live External APIs
+            3 Historical SCADA CSVs · 3 German Registers · 4 Live APIs
           </text>
 
           {externalNodes.map((node, idx) => {
             const col = idx % 2;
             const row = Math.floor(idx / 2);
             const x = 12 + col * 174;
-            const y = 48 + row * 48;
+            const y = 46 + row * 47;
             return (
               <g key={node.title} transform={`translate(${x}, ${y})`}>
                 <rect
@@ -342,16 +415,16 @@ const DataFlowDiagram: React.FC = () => {
         {/* Connector 1 -> 2 */}
         <line
           x1="386"
-          y1="138"
+          y1="158"
           x2="420"
-          y2="138"
+          y2="158"
           stroke="#38bdf8"
           strokeWidth="2"
           markerEnd="url(#dlp-arrow-cyan)"
         />
         <text
           x="403"
-          y="128"
+          y="148"
           textAnchor="middle"
           fill="#7dd3fc"
           fontSize="8.5"
@@ -361,11 +434,11 @@ const DataFlowDiagram: React.FC = () => {
           INGEST
         </text>
 
-        {/* Stage 2: Python Ingestion & Empirical Ridge ARX + 7-Rule Safety Gate */}
+        {/* Stage 2: Python Ingestion & Empirical Ridge ARX + 7-Rule Software Guardrails */}
         <g transform="translate(424, 14)">
           <rect
             width="284"
-            height="248"
+            height="290"
             rx="8"
             fill="#0d1420"
             stroke="#2d4059"
@@ -379,23 +452,23 @@ const DataFlowDiagram: React.FC = () => {
             fontWeight="700"
             fontFamily="monospace"
           >
-            2 · PYTHON INGESTION &amp; MODEL GATE
+            2 · INGESTION, CV &amp; GUARDRAIL GATE
           </text>
           <text x="14" y="36" fill="#8b9bb4" fontSize="9.2" fontFamily="sans-serif">
-            Empirical Ridge ARX + 7-Rule Safety Gate
+            Rolling-Origin CV + Lexicographic Optimizer + Guardrails
           </text>
 
-          <g transform="translate(12, 50)">
+          <g transform="translate(12, 52)">
             <rect
               width="260"
-              height="54"
+              height="66"
               rx="6"
               fill="#09101d"
               stroke="rgba(56, 189, 248, 0.42)"
             />
             <text
               x="11"
-              y="18"
+              y="19"
               fill="#7dd3fc"
               fontSize="10"
               fontWeight="700"
@@ -403,63 +476,63 @@ const DataFlowDiagram: React.FC = () => {
             >
               PYTHON INGESTION &amp; QUIRK GUARDS
             </text>
-            <text x="11" y="33" fill="#cbd5e1" fontSize="9.2" fontFamily="monospace">
+            <text x="11" y="36" fill="#cbd5e1" fontSize="9.2" fontFamily="monospace">
               GB18030 · Sample-and-Hold Mask
             </text>
-            <text x="11" y="46" fill="#8b9bb4" fontSize="8.8" fontFamily="monospace">
-              eFÜ PNG Magic-Byte Probe · SQLite MaStR
+            <text x="11" y="51" fill="#8b9bb4" fontSize="8.8" fontFamily="monospace">
+              eFÜ PNG Probe · BM25 SOP Retrieval
             </text>
           </g>
 
-          <g transform="translate(12, 114)">
+          <g transform="translate(12, 130)">
             <rect
               width="260"
-              height="56"
+              height="70"
               rx="6"
               fill="rgba(168, 85, 247, 0.08)"
               stroke="rgba(168, 85, 247, 0.48)"
             />
             <text
               x="11"
-              y="18"
+              y="19"
               fill="#d8b4fe"
               fontSize="10"
               fontWeight="700"
               fontFamily="monospace"
             >
-              EMPIRICAL RIDGE ARX + SOFT SENSORS
+              4-FOLD ROLLING CV &amp; ±PI80 INTERVALS
             </text>
-            <text x="11" y="33" fill="#e6edf7" fontSize="9.2" fontFamily="monospace">
-              80/20 Holdout vs. Persistence Baseline
+            <text x="11" y="36" fill="#e6edf7" fontSize="9.2" fontFamily="monospace">
+              240-Min Purge Gap · Unfloored R²
             </text>
-            <text x="11" y="46" fill="#c4b5fd" fontSize="8.8" fontFamily="monospace">
-              f_CaO · Inlet · Draft + Physics Priors
+            <text x="11" y="52" fill="#c4b5fd" fontSize="8.8" fontFamily="monospace">
+              4-Tier Lexicographic Optimization
             </text>
           </g>
 
-          <g transform="translate(12, 180)">
+          <g transform="translate(12, 212)">
             <rect
               width="260"
-              height="56"
+              height="66"
               rx="6"
               fill="rgba(16, 185, 129, 0.1)"
               stroke="rgba(16, 185, 129, 0.52)"
             />
             <text
               x="11"
-              y="18"
+              y="19"
               fill="#34d399"
               fontSize="10"
               fontWeight="700"
               fontFamily="monospace"
             >
-              7-RULE DETERMINISTIC SAFETY GATE
+              7-RULE SOFTWARE GUARDRAIL GATE
             </text>
-            <text x="11" y="33" fill="#ecfdf5" fontSize="9.2" fontFamily="monospace">
-              Hard Envelope · Step Bounds · Interlocks
+            <text x="11" y="36" fill="#ecfdf5" fontSize="9.2" fontFamily="monospace">
+              Bounds · Ramp · Sensor Health · Draft
             </text>
-            <text x="11" y="46" fill="#6ee7b7" fontSize="8.8" fontFamily="monospace">
-              Zero Unverified Actuator Write-Back
+            <text x="11" y="51" fill="#6ee7b7" fontSize="8.8" fontFamily="monospace">
+              Replay Simulation Only (Non-SIL)
             </text>
           </g>
         </g>
@@ -467,16 +540,16 @@ const DataFlowDiagram: React.FC = () => {
         {/* Connector 2 -> 3 */}
         <line
           x1="710"
-          y1="138"
+          y1="158"
           x2="744"
-          y2="138"
+          y2="158"
           stroke="#10b981"
           strokeWidth="2"
           markerEnd="url(#dlp-arrow-emerald)"
         />
         <text
           x="727"
-          y="128"
+          y="148"
           textAnchor="middle"
           fill="#34d399"
           fontSize="8.5"
@@ -486,11 +559,11 @@ const DataFlowDiagram: React.FC = () => {
           GATE
         </text>
 
-        {/* Stage 3: 3D Control Room, Multi-Vertical OS & Audit Trail */}
+        {/* Stage 3: Replay Control Room, Multi-Vertical OS & Audit Trail */}
         <g transform="translate(748, 14)">
           <rect
             width="276"
-            height="248"
+            height="290"
             rx="8"
             fill="#0d1420"
             stroke="#2d4059"
@@ -504,87 +577,87 @@ const DataFlowDiagram: React.FC = () => {
             fontWeight="700"
             fontFamily="monospace"
           >
-            3 · OPERATOR &amp; AUDIT SURFACES
+            3 · REPLAY &amp; AUDIT SURFACES
           </text>
           <text x="14" y="36" fill="#8b9bb4" fontSize="9.2" fontFamily="sans-serif">
-            3D Control Room, Multi-Vertical OS &amp; Audit Trail
+            5-Step Guided Workflow, Live Grids &amp; Audit Ledger
           </text>
 
-          <g transform="translate(12, 50)">
+          <g transform="translate(12, 52)">
             <rect
               width="252"
-              height="56"
+              height="66"
               rx="6"
               fill="#09101d"
               stroke="rgba(56, 189, 248, 0.4)"
             />
             <text
               x="11"
-              y="18"
+              y="19"
               fill="#7dd3fc"
               fontSize="10"
               fontWeight="700"
               fontFamily="monospace"
             >
-              3D CONTROL ROOM &amp; WHAT-IF
+              REPLAY CONTROL ROOM &amp; WHAT-IF
             </text>
-            <text x="11" y="33" fill="#e6edf7" fontSize="9.2" fontFamily="monospace">
-              Real SCADA Replay · Setpoint Staging
+            <text x="11" y="36" fill="#e6edf7" fontSize="9.2" fontFamily="monospace">
+              5-Step Guided Incident Diagnosis
             </text>
-            <text x="11" y="46" fill="#8b9bb4" fontSize="8.8" fontFamily="monospace">
-              4h EPEX Spot Cost &amp; Grid CO₂ Trajectory
+            <text x="11" y="51" fill="#8b9bb4" fontSize="8.8" fontFamily="monospace">
+              Trade-Offs, ±PI80 &amp; EPEX 4h Cost
             </text>
           </g>
 
-          <g transform="translate(12, 116)">
+          <g transform="translate(12, 130)">
             <rect
               width="252"
-              height="54"
+              height="70"
               rx="6"
               fill="#09101d"
               stroke="rgba(56, 189, 248, 0.4)"
             />
             <text
               x="11"
-              y="18"
+              y="19"
               fill="#7dd3fc"
               fontSize="10"
               fontWeight="700"
               fontFamily="monospace"
             >
-              MULTI-VERTICAL FACTORY OS
+              LIVE GRIDS &amp; OTHER FACTORIES
             </text>
-            <text x="11" y="33" fill="#e6edf7" fontSize="9.2" fontFamily="monospace">
-              Pulp &amp; Paper Sheet-Break Detection
+            <text x="11" y="36" fill="#e6edf7" fontSize="9.2" fontFamily="monospace">
+              UK / DK / DE Live Grid Telemetry
             </text>
-            <text x="11" y="46" fill="#8b9bb4" fontSize="8.8" fontFamily="monospace">
-              110 kV Steel Substation Drift Monitor
+            <text x="11" y="52" fill="#8b9bb4" fontSize="8.8" fontFamily="monospace">
+              Paper Sheet-Break + 110 kV Substation
             </text>
           </g>
 
-          <g transform="translate(12, 180)">
+          <g transform="translate(12, 212)">
             <rect
               width="252"
-              height="56"
+              height="66"
               rx="6"
               fill="#09101d"
               stroke="rgba(16, 185, 129, 0.42)"
             />
             <text
               x="11"
-              y="18"
+              y="19"
               fill="#34d399"
               fontSize="10"
               fontWeight="700"
               fontFamily="monospace"
             >
-              PROVENANCE &amp; AUDIT TRAIL
+              PROVENANCE &amp; AUDIT LEDGER
             </text>
-            <text x="11" y="33" fill="#e6edf7" fontSize="9.2" fontFamily="monospace">
-              EU AI Act / ISO 27001 Event Ledger
+            <text x="11" y="36" fill="#e6edf7" fontSize="9.2" fontFamily="monospace">
+              SQLite Decision &amp; Feedback Trail
             </text>
-            <text x="11" y="46" fill="#8b9bb4" fontSize="8.8" fontFamily="monospace">
-              Raw Source Samples &amp; Model Honesty
+            <text x="11" y="51" fill="#8b9bb4" fontSize="8.8" fontFamily="monospace">
+              Strict Historical vs. Live Separation
             </text>
           </g>
         </g>
@@ -596,9 +669,12 @@ const DataFlowDiagram: React.FC = () => {
 export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
   dataLineage,
   modelValidation,
+  kilnEligibleActiveRows,
+  kilnSampledModelRows,
 }) => {
   const [activeFilter, setActiveFilter] = useState<FilterKey>("ALL");
   const [expandedSamples, setExpandedSamples] = useState<Record<string, boolean>>({});
+  const [expandedModels, setExpandedModels] = useState<Record<string, boolean>>({});
 
   const sources = dataLineage?.sources ?? [];
 
@@ -645,11 +721,24 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
 
   const modelEntries = useMemo(() => {
     if (!modelValidation) return [];
-    return Object.entries(modelValidation);
+    const entries = Object.entries(modelValidation);
+    entries.sort(([a], [b]) => {
+      if (a === "fcao_arx60") return -1;
+      if (b === "fcao_arx60") return 1;
+      return 0;
+    });
+    return entries;
   }, [modelValidation]);
 
   const toggleSample = (key: string) => {
     setExpandedSamples((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  };
+
+  const toggleModelComparison = (key: string) => {
+    setExpandedModels((prev) => ({
       ...prev,
       [key]: !prev[key],
     }));
@@ -675,17 +764,24 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
 
   return (
     <div style={{ display: "grid", gap: 12, minWidth: 0, maxWidth: "100%" }}>
-      {/* 1. Top 3-Pillar Architecture Banner */}
+      {/* Explicit Provenance Separation Notice */}
+      <div className="provenance-warning-box" role="note">
+        <strong>Important Provenance Separation:</strong> Historical Zhang &amp; Hao (Hebei, 2024)
+        kiln SCADA is paired for simulation with separate public CEMEX Rüdersdorf registers &amp; eFÜ
+        limits — never interpret Hebei SCADA as actual CEMEX operating data.
+      </div>
+
+      {/* 1. Top Provenance Summary & Matrix Table */}
       {dataLineage ? (
         <div className="card" style={{ marginTop: 0, minWidth: 0 }}>
           <div className="card-header">
             <div style={{ maxWidth: 920 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <h2 className="card-title" style={{ fontSize: 15 }}>
-                  Where Every Number Comes From — Live APIs, Recorded Factory Logs &amp; Official Registers
+                  Data Provenance Matrix — Historical Archive, Live European Feeds &amp; Official Registers
                 </h2>
                 <span className="pill pill-emerald">
-                  {sources.length} VERIFIED REAL SOURCES
+                  {sources.length} SOURCES CATALOGED
                 </span>
               </div>
               <p
@@ -696,10 +792,9 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
                   color: "#cbd5e1",
                 }}
               >
-                Industrial plants rarely publish live minute-by-minute sensor dumps, so KilnPilot
-                combines three real-data layers: live European grid &amp; plant APIs updating right
-                now, recorded historical factory CSVs for authentic equipment behavior, and official
-                German energy &amp; emissions registers.
+                Every numeric stream in KilnPilot is tracked below by origin category, live vs.
+                historical status, source timestamp, retrieval UTC timestamp, and whether fallback
+                data is currently active.
               </p>
             </div>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -710,12 +805,69 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
             </div>
           </div>
 
+          {sources.length > 0 && (
+            <div style={{ overflowX: "auto", marginTop: 6 }}>
+              <table className="data-table provenance-matrix-table">
+                <thead>
+                  <tr>
+                    <th>Source</th>
+                    <th>Data Type</th>
+                    <th>Status</th>
+                    <th>Data Timestamp</th>
+                    <th>Retrieved UTC</th>
+                    <th>Fallback?</th>
+                    <th>License</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sources.map((src, idx) => {
+                    const statusInfo = deriveStatusCategory(src);
+                    const fallbackActive =
+                      src.fallback_active === true || statusInfo.label.toLowerCase().includes("fallback");
+                    return (
+                      <tr key={src.id || `${src.name}-${idx}`}>
+                        <td>
+                          <div style={{ fontWeight: 600, color: "var(--text)" }}>{src.name}</div>
+                          <div style={{ fontSize: 11, color: "var(--muted)" }}>{src.geography}</div>
+                        </td>
+                        <td className="mono" style={{ fontSize: 11.5, color: "#cbd5e1" }}>
+                          {src.data_type || getOriginMeta(src.origin_badge).label}
+                        </td>
+                        <td>
+                          <span className={`pill ${statusInfo.pillClass}`}>{statusInfo.label}</span>
+                        </td>
+                        <td className="mono" style={{ fontSize: 11.3, color: "#cbd5e1" }}>
+                          {src.data_timestamp || src.time_coverage || "—"}
+                        </td>
+                        <td className="mono" style={{ fontSize: 11.3, color: "var(--muted)" }}>
+                          {src.retrieved_at_utc || (src.origin_badge === "RECORDED_SCADA" ? "Bundled archive" : "—")}
+                        </td>
+                        <td>
+                          {fallbackActive ? (
+                            <span className="pill pill-amber">Yes (Fallback)</span>
+                          ) : (
+                            <span className="mono" style={{ fontSize: 11.3, color: "var(--muted)" }}>
+                              No
+                            </span>
+                          )}
+                        </td>
+                        <td className="mono" style={{ fontSize: 11.2, color: "#94a3b8" }}>
+                          {src.license || "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           <div
             style={{
               display: "grid",
               gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))",
               gap: 10,
-              marginTop: 6,
+              marginTop: 12,
             }}
           >
             {lineagePillars.map((pillar, idx) => {
@@ -831,14 +983,14 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
       <div className="card" style={{ marginTop: 0 }}>
         <div className="card-header">
           <div>
-            <h2 className="card-title">End-to-End Real Data Flow &amp; Safety Architecture</h2>
+            <h2 className="card-title">End-to-End Real Data Flow &amp; Replay Guardrail Architecture</h2>
             <div className="card-subtitle">
-              8 Real External Sources (Kiln CSV · Paper CSV · Substation CSV · Oxford SFI · MaStR ·
-              eFÜ · Open-Meteo · EPEX Spot) → Python Ingestion &amp; Empirical Ridge ARX + 7-Rule
-              Safety Gate → 3D Control Room, Multi-Vertical OS &amp; Audit Trail
+              {sources.length || 10} External Sources (3 Historical SCADA CSVs · 3 German Registers ·
+              4 Live Grid/Site APIs) → Rolling-Origin CV &amp; 4-Tier Lexicographic Optimization +
+              7-Rule Software Guardrail Gate → Replay Control Room &amp; Audit Ledger
             </div>
           </div>
-          <span className="pill pill-cyan">DETERMINISTIC GATE</span>
+          <span className="pill pill-cyan">REPLAY GUARDRAIL GATE</span>
         </div>
         <DataFlowDiagram />
       </div>
@@ -1032,10 +1184,34 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
                             className="mono"
                             style={{ fontSize: 10, color: "var(--muted)", letterSpacing: "0.04em" }}
                           >
-                            TIME COVERAGE
+                            DATA TYPE / STATUS
                           </div>
                           <div className="mono" style={{ fontSize: 11.5, color: "#cbd5e1" }}>
-                            {src.time_coverage || "—"}
+                            {src.data_type || getOriginMeta(src.origin_badge).label} ·{" "}
+                            {deriveStatusCategory(src).label}
+                            {src.fallback_active ? " (Fallback)" : ""}
+                          </div>
+                        </div>
+                        <div>
+                          <div
+                            className="mono"
+                            style={{ fontSize: 10, color: "var(--muted)", letterSpacing: "0.04em" }}
+                          >
+                            DATA TIMESTAMP / COVERAGE
+                          </div>
+                          <div className="mono" style={{ fontSize: 11.5, color: "#cbd5e1" }}>
+                            {src.data_timestamp || src.time_coverage || "—"}
+                          </div>
+                        </div>
+                        <div>
+                          <div
+                            className="mono"
+                            style={{ fontSize: 10, color: "var(--muted)", letterSpacing: "0.04em" }}
+                          >
+                            RETRIEVED UTC
+                          </div>
+                          <div className="mono" style={{ fontSize: 11.5, color: "#cbd5e1" }}>
+                            {src.retrieved_at_utc || (src.origin_badge === "RECORDED_SCADA" ? "Bundled archive" : "—")}
                           </div>
                         </div>
                         <div>
@@ -1213,20 +1389,31 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
         </div>
       )}
 
-      {/* 4. Honest Model Validation vs. Naive Persistence Baseline Table */}
+      {/* 4. Rolling-Origin Model Validation & Conformal Uncertainty Table */}
       {modelEntries.length > 0 && (
         <div className="card" style={{ marginTop: 0 }}>
           <div className="card-header">
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <h2 className="card-title">
-                  Honest Model Validation vs. Naive Persistence Baseline
+                  Rolling-Origin Model Validation &amp; Unfloored Baseline Comparison
                 </h2>
                 <OriginBadge badge="MODEL_FORECAST" />
               </div>
               <div className="card-subtitle" style={{ marginTop: 3 }}>
-                Chronological 80% / 20% out-of-sample Ridge holdout accuracy compared honestly against
-                naive persistence and mean baselines.
+                4-fold rolling-origin CV with 240-min purge gap · unfloored R² · 80% conformal
+                prediction intervals (±PI80)
+                {kilnEligibleActiveRows !== undefined && (
+                  <>
+                    {" · "}
+                    <span className="mono">
+                      {kilnEligibleActiveRows.toLocaleString()} eligible active rows
+                      {kilnSampledModelRows !== undefined
+                        ? ` / ${kilnSampledModelRows.toLocaleString()} sampled model rows`
+                        : ""}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
             <span className="pill pill-cyan">{modelEntries.length} EMPIRICAL MODELS</span>
@@ -1246,11 +1433,12 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
           >
             <strong style={{ color: "#d8b4fe" }}>Methodology Disclosure:</strong> Hourly{" "}
             <span className="mono">f_CaO</span> lab XRF assays are sample-and-hold across 1-minute
-            SCADA rows, so naive persistence already achieves high <span className="mono">R²</span>{" "}
-            by carrying the last assay forward. Counterfactual 15-minute actuator steps therefore
-            combine empirical Ridge ARX fits with bounded physical sensitivity priors (
-            <span className="mono">d_coal_ratio</span>, inlet enthalpy, and fan-draft slope) inside
-            the deterministic 7-rule safety gate.
+            SCADA rows, so short 15-minute persistence looks artificially strong. Evaluating{" "}
+            <span className="mono">fcao_arx60</span> (60-min horizon) across 4 expanding CV folds
+            with a 240-min purge gap and reporting <strong>unfloored R²</strong> +{" "}
+            <span className="mono">±PI80</span> shows honest generalization against Naive
+            Persistence, Linear OLS, Delta/Huber-Ridge, and Physical-Prior Hybrid models. Click any
+            model row with a <span className="mono">▸</span> toggle to inspect its full benchmark.
           </div>
 
           <div style={{ overflowX: "auto" }}>
@@ -1258,10 +1446,11 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
               <thead>
                 <tr>
                   <th>Model</th>
-                  <th>Train / Test Split</th>
-                  <th>Ridge Holdout MAE / R²</th>
-                  <th>Naive Baseline (Persistence / Mean)</th>
-                  <th>Modeling &amp; Prior Notes</th>
+                  <th>Rows / CV</th>
+                  <th>MAE / Unfloored R²</th>
+                  <th>±PI80 (Coverage)</th>
+                  <th>Baselines (Persistence / Mean)</th>
+                  <th>Notes</th>
                 </tr>
               </thead>
               <tbody>
@@ -1274,106 +1463,191 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
                   const persistR2 = metric.persistence_r2;
                   const hasPersistR2 =
                     typeof persistR2 === "number" && Number.isFinite(persistR2);
+                  const meanMae = metric.mean_baseline_mae;
+                  const hasMeanMae = typeof meanMae === "number" && Number.isFinite(meanMae);
+                  const meanR2 = metric.mean_baseline_r2;
+                  const hasMeanR2 = typeof meanR2 === "number" && Number.isFinite(meanR2);
 
-                  const totalRows =
-                    Number.isFinite(metric.train_rows) && Number.isFinite(metric.test_rows)
-                      ? metric.train_rows + metric.test_rows
-                      : 0;
-                  const trainPct =
-                    totalRows > 0 ? Math.round((metric.train_rows / totalRows) * 100) : 80;
-                  const testPct = totalRows > 0 ? 100 - trainPct : 20;
+                  const comparisons = Array.isArray(metric.model_comparison)
+                    ? metric.model_comparison
+                    : [];
+                  const hasComparisons = comparisons.length > 0;
+                  const isExpanded = Boolean(expandedModels[modelKey]);
 
-                  const maeDelta =
-                    hasPersistMae && Number.isFinite(metric.test_mae)
-                      ? persistMae - metric.test_mae
-                      : null;
+                  const eligibleRows = metric.eligible_rows ?? kilnEligibleActiveRows;
+                  const sampledRows = metric.sampled_rows ?? kilnSampledModelRows;
 
                   return (
-                    <tr key={modelKey}>
-                      <td>
-                        <div style={{ fontWeight: 600, color: "var(--text)" }}>
-                          {display ? display.label : modelKey}
-                        </div>
-                        <div className="mono" style={{ fontSize: 11, color: "#7dd3fc" }}>
-                          {modelKey}
-                          {display ? ` · ${display.unit}` : ""}
-                        </div>
-                      </td>
-
-                      <td className="mono" style={{ whiteSpace: "nowrap" }}>
-                        <div>
-                          {formatInteger(metric.train_rows)} / {formatInteger(metric.test_rows)}
-                        </div>
-                        <div style={{ fontSize: 10.5, color: "var(--muted)" }}>
-                          {trainPct}% / {testPct}% split
-                        </div>
-                      </td>
-
-                      <td className="mono">
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 6,
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          <span style={{ fontWeight: 700, color: "var(--text)" }}>
-                            MAE {formatMetric(metric.test_mae)}
-                          </span>
-                          <span className={`pill ${r2BadgeClass(metric.test_r2)}`}>
-                            R² {Number.isFinite(metric.test_r2) ? metric.test_r2.toFixed(3) : "—"}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2 }}>
-                          RMSE {formatMetric(metric.test_rmse)}
-                        </div>
-                      </td>
-
-                      <td className="mono">
-                        <div style={{ fontSize: 11.5, color: "#cbd5e1", fontWeight: 600 }}>
-                          {metric.baseline_type || "Holdout Mean Baseline"}
-                        </div>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 6,
-                            flexWrap: "wrap",
-                            marginTop: 2,
-                            fontSize: 11,
-                            color: "var(--muted)",
-                          }}
-                        >
-                          {hasPersistMae && (
-                            <span>MAE {formatMetric(persistMae)}</span>
-                          )}
-                          {hasPersistR2 && (
-                            <span>R² {persistR2.toFixed(3)}</span>
-                          )}
-                          {!hasPersistMae && !hasPersistR2 && <span>R² 0.000 (mean)</span>}
-                          {maeDelta !== null && (
-                            <span
-                              style={{
-                                color: maeDelta > 1e-4 ? "#34d399" : "#fbbf24",
-                                fontWeight: 600,
-                              }}
-                            >
-                              {maeDelta > 1e-4
-                                ? `Ridge −${formatMetric(maeDelta)} MAE`
-                                : Math.abs(maeDelta) <= 1e-4
-                                  ? "Matches baseline"
-                                  : `Baseline −${formatMetric(-maeDelta)} MAE`}
+                    <React.Fragment key={modelKey}>
+                      <tr
+                        onClick={hasComparisons ? () => toggleModelComparison(modelKey) : undefined}
+                        style={hasComparisons ? { cursor: "pointer" } : undefined}
+                      >
+                        <td>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            {hasComparisons && (
+                              <span className="mono" style={{ fontSize: 11, color: "var(--cyan)" }}>
+                                {isExpanded ? "▾" : "▸"}
+                              </span>
+                            )}
+                            <span style={{ fontWeight: 600, color: "var(--text)" }}>
+                              {display ? display.label : modelKey}
                             </span>
-                          )}
-                        </div>
-                      </td>
+                            {display?.featured && (
+                              <span className="pill pill-cyan" style={{ fontSize: 9.5 }}>
+                                60m HORIZON
+                              </span>
+                            )}
+                          </div>
+                          <div className="mono" style={{ fontSize: 11, color: "#7dd3fc" }}>
+                            {modelKey}
+                            {display ? ` · ${display.unit}` : ""}
+                            {metric.horizon_min ? ` · ${metric.horizon_min}m` : ""}
+                          </div>
+                        </td>
 
-                      <td style={{ color: "#cbd5e1", maxWidth: 380, lineHeight: 1.45 }}>
-                        {metric.modeling_note ||
-                          "Chronological 80/20 holdout evaluation on clean active SCADA rows."}
-                      </td>
-                    </tr>
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                          <div>
+                            {formatInteger(metric.train_rows)} / {formatInteger(metric.test_rows)}
+                          </div>
+                          <div style={{ fontSize: 10.5, color: "var(--muted)" }}>
+                            {metric.cv_folds ? `${metric.cv_folds}-fold CV` : "Holdout"}
+                            {metric.purge_gap_min ? ` · ${metric.purge_gap_min}m gap` : ""}
+                          </div>
+                          {(eligibleRows !== undefined || sampledRows !== undefined) && (
+                            <div style={{ fontSize: 10.2, color: "#94a3b8" }}>
+                              {eligibleRows !== undefined ? `${formatInteger(eligibleRows)} elig.` : ""}
+                              {sampledRows !== undefined ? ` → ${formatInteger(sampledRows)} samp.` : ""}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="mono">
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 6,
+                              flexWrap: "wrap",
+                            }}
+                          >
+                            <span style={{ fontWeight: 700, color: "var(--text)" }}>
+                              MAE {formatMetric(metric.test_mae)}
+                            </span>
+                            <span className={`pill ${r2BadgeClass(metric.test_r2)}`}>
+                              R² {Number.isFinite(metric.test_r2) ? metric.test_r2.toFixed(3) : "—"}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 2 }}>
+                            RMSE {formatMetric(metric.test_rmse)}
+                          </div>
+                        </td>
+
+                        <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                          {metric.pi80_halfwidth !== undefined ? (
+                            <>
+                              <div style={{ fontWeight: 700, color: "#d8b4fe" }}>
+                                ±{formatMetric(metric.pi80_halfwidth)}
+                              </div>
+                              <div style={{ fontSize: 10.5, color: "var(--muted)" }}>
+                                {metric.pi80_empirical_coverage !== undefined
+                                  ? `cal. ${formatCoveragePct(metric.pi80_empirical_coverage)}`
+                                  : "80% PI"}
+                                {metric.pi90_halfwidth !== undefined
+                                  ? ` · 90% ±${formatMetric(metric.pi90_halfwidth)}`
+                                  : ""}
+                              </div>
+                            </>
+                          ) : (
+                            <span style={{ color: "var(--muted)" }}>—</span>
+                          )}
+                        </td>
+
+                        <td className="mono">
+                          <div style={{ fontSize: 11.2, color: "#cbd5e1", fontWeight: 600 }}>
+                            {metric.baseline_type || "Persistence / Mean"}
+                          </div>
+                          <div style={{ fontSize: 10.8, color: "var(--muted)", marginTop: 2 }}>
+                            {hasPersistMae || hasPersistR2 ? (
+                              <span>
+                                Persist:{" "}
+                                {typeof persistMae === "number" && Number.isFinite(persistMae)
+                                  ? `MAE ${formatMetric(persistMae)}`
+                                  : ""}
+                                {typeof persistR2 === "number" && Number.isFinite(persistR2)
+                                  ? ` R² ${persistR2.toFixed(3)}`
+                                  : ""}
+                              </span>
+                            ) : (
+                              <span>No persistence</span>
+                            )}
+                          </div>
+                          {(hasMeanMae || hasMeanR2) && (
+                            <div style={{ fontSize: 10.5, color: "#94a3b8" }}>
+                              Mean:{" "}
+                              {typeof meanMae === "number" && Number.isFinite(meanMae)
+                                ? `MAE ${formatMetric(meanMae)}`
+                                : ""}
+                              {typeof meanR2 === "number" && Number.isFinite(meanR2)
+                                ? ` R² ${meanR2.toFixed(3)}`
+                                : ""}
+                            </div>
+                          )}
+                        </td>
+
+                        <td style={{ color: "#cbd5e1", maxWidth: 360, lineHeight: 1.45 }}>
+                          {metric.modeling_note ||
+                            "Rolling-origin cross-validation on active SCADA rows."}
+                        </td>
+                      </tr>
+
+                      {hasComparisons && isExpanded && (
+                        <tr style={{ background: "#080d16" }}>
+                          <td colSpan={6} style={{ padding: "8px 14px" }}>
+                            <div
+                              className="mono"
+                              style={{ fontSize: 10.5, color: "#7dd3fc", marginBottom: 6 }}
+                            >
+                              MODEL BENCHMARK COMPARISON — {modelKey}
+                            </div>
+                            <div style={{ overflowX: "auto" }}>
+                              <table className="data-table" style={{ background: "#090f19" }}>
+                                <thead>
+                                  <tr>
+                                    <th>Candidate Model</th>
+                                    <th>MAE</th>
+                                    <th>RMSE</th>
+                                    <th>R² (Unfloored)</th>
+                                    <th>±PI80 Half-Width</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {comparisons.map((cmp) => (
+                                    <tr key={cmp.model}>
+                                      <td style={{ fontWeight: 600, color: "var(--text)" }}>
+                                        {cmp.model}
+                                      </td>
+                                      <td className="mono">{formatMetric(cmp.mae)}</td>
+                                      <td className="mono">{formatMetric(cmp.rmse)}</td>
+                                      <td className="mono">
+                                        <span className={`pill ${r2BadgeClass(cmp.r2)}`}>
+                                          {Number.isFinite(cmp.r2) ? cmp.r2.toFixed(3) : "—"}
+                                        </span>
+                                      </td>
+                                      <td className="mono">
+                                        {cmp.pi80_halfwidth !== undefined
+                                          ? `±${formatMetric(cmp.pi80_halfwidth)}`
+                                          : "—"}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>

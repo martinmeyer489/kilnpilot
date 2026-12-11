@@ -398,6 +398,8 @@ STANDARD_OPERATING_PROCEDURES: list[dict[str, Any]] = [
         "sop_id": "SOP-PYRO-01",
         "title": "Off-Spec Clinker Free-Lime (f-CaO > 1.55 wt%) & Cold Kiln Recovery",
         "unit_id": "KILN-01",
+        "source_doc": "KilnOps Operating Manual Rev. 2024.3",
+        "section": "Section 4.2",
         "keywords": ["f_cao", "free_lime", "underburning", "coal", "calciner", "quality", "en197"],
         "rule_summary": (
             "When AutoLab f-CaO (LAB_CLNK_QIC201_FCAO) exceeds 1.55 wt% (or breaches the 1.85 wt% EN 197-1 ceiling, "
@@ -406,11 +408,36 @@ STANDARD_OPERATING_PROCEDURES: list[dict[str, Any]] = [
             "-6 to -12 t/h while maintaining tail ID fan draft <= -200 Pa."
         ),
         "safety_constraint": "15-min ramp cap: max +1.4 t/h coal and max ±16 t/h raw meal feed per cycle.",
+        "passages": [
+            {
+                "section_id": "4.2.1",
+                "heading": "Free-Lime Excursion Detection & Sintering Heat Recovery",
+                "text": (
+                    "When hourly AutoLab XRF clinker free-lime (LAB_CLNK_QIC201_FCAO / f-CaO) exceeds the 1.55 wt% "
+                    "operating target or breaches the 1.85 wt% EN 197-1 ceiling alongside low rotary kiln drive current "
+                    "(KLN_DRV_II501_PV < 560 A), the burning zone is under-fired. Increase calciner pulverized coal "
+                    "feed (CALC_COAL_FIC102_PV) by +0.60 to +1.20 t/h and trim raw meal feed (KLN_FEED_FIC101_PV) by "
+                    "-6.0 to -12.0 t/h to raise specific burning heat per ton of clinker."
+                ),
+            },
+            {
+                "section_id": "4.2.2",
+                "heading": "15-Minute Ramp Caps & Exhaust Draft Coupling",
+                "text": (
+                    "All pyrolysis recovery actions must respect 15-minute ramp-rate caps (max +1.4 t/h coal, "
+                    "max ±16.0 t/h raw meal feed, max ±6.0 A tail ID fan) to avoid preheater cyclone meal flushes "
+                    "and refractory thermal shock. Pair coal increases with tail ID fan current (TAIL_IDFAN_IIC103_PV) "
+                    "adjustment so kiln inlet negative draft stays <= -185 Pa."
+                ),
+            },
+        ],
     },
     {
         "sop_id": "SOP-DRAFT-02",
         "title": "Kiln Inlet Negative Draft Collapse & Blowback Prevention",
         "unit_id": "CALCINER-01",
+        "source_doc": "KilnOps Operating Manual Rev. 2024.3",
+        "section": "Section 5.1",
         "keywords": ["draft", "pressure", "hood", "negative", "puffing", "tail_fan", "pi601"],
         "rule_summary": (
             "Maintain kiln inlet negative pressure (KLN_INLET_PI601_PA) between -445 and -195 Pa. When draft "
@@ -419,24 +446,73 @@ STANDARD_OPERATING_PROCEDURES: list[dict[str, Any]] = [
             "to prevent positive hood blowback and incomplete calciner combustion."
         ),
         "safety_constraint": "Hard interlock blocks any coal increase or fan reduction projecting draft > -110 Pa.",
+        "passages": [
+            {
+                "section_id": "5.1.1",
+                "heading": "Kiln Inlet Negative Draft Envelope & Collapse Recovery",
+                "text": (
+                    "Maintain kiln inlet transition-chamber negative suction pressure (KLN_INLET_PI601_PA) within "
+                    "-445 to -195 Pa (operating target <= -185 Pa). When draft collapses above -170 Pa or crosses "
+                    "-130 Pa toward zero pressure, immediately increase tail exhaust ID fan VFD current "
+                    "(TAIL_IDFAN_IIC103_PV) by +3.5 to +5.5 A and trim raw meal feed by -6.0 to -14.0 t/h."
+                ),
+            },
+            {
+                "section_id": "5.1.2",
+                "heading": "Positive Hood Blowback & CO Back-Flow Hard Interlock",
+                "text": (
+                    "Loss of negative kiln hood draft risks positive-pressure hot dust puffing, flame instability, "
+                    "and toxic CO blowback into firing-floor inspection ports. Deterministic interlock IL-04-DRAFT "
+                    "strictly blocks any setpoint proposal whose projected worst pressure exceeds -110 Pa, and blocks "
+                    "fuel increases or ID fan reductions during active draft collapse."
+                ),
+            },
+        ],
     },
     {
         "sop_id": "SOP-INST-03",
         "title": "Frozen Thermocouple & Energy Totalizer Dropout Lockout",
         "unit_id": "COOLER-ORC-01",
+        "source_doc": "Instrumentation & Control Handbook v4.1",
+        "section": "Section 3.4",
         "keywords": ["frozen", "dropout", "sensor", "ti401", "secondary_air", "zero", "soft_sensor"],
         "rule_summary": (
             "Continuous DCS thermocouples and fan current transmitters must exhibit non-zero 8-minute rolling variance "
             "(σ > 0) during active kiln feed (>330 t/h). If COOL_SEC_TI401_PV freezes (e.g., real 2024-03-12 00:25 plateau "
             "at 1,071.86 °C with σ=0.000) or energy meters report 0.00, place automated coal/feed writes in "
-            "ADVISORY LOCKOUT and display Ridge soft-sensor reconstructions trained on 49,522 clean historian rows."
+            "ADVISORY LOCKOUT and display Ridge soft-sensor reconstructions trained on clean active historian rows."
         ),
         "safety_constraint": "Automated fuel/feed writes are HARD-BLOCKED whenever a continuous thermal/fan sensor is FROZEN.",
+        "passages": [
+            {
+                "section_id": "3.4.1",
+                "heading": "Frozen Thermocouple Detection & Thermal Advisory Lockout",
+                "text": (
+                    "Continuous DCS thermocouples and fan current transmitters (including secondary air "
+                    "COOL_SEC_TI401_PV, inlet TI403, cyclone TI404/TI405, kiln drive amps, and fan currents) must "
+                    "exhibit non-zero 8-minute rolling standard deviation (sigma > 0) whenever active raw meal feed "
+                    "is >= 280 t/h. A flatline plateau (such as TI401 frozen at 1,071.86 °C with sigma = 0.000) "
+                    "triggers Interlock IL-03-OT-HEALTH and hard-blocks automated writes to coal and raw meal feed loops."
+                ),
+            },
+            {
+                "section_id": "3.4.2",
+                "heading": "0.00 Modbus Totalizer Dropouts & Ridge Soft-Sensor Fallback",
+                "text": (
+                    "When energy or fuel totalizers (KLN_PWR_JIC301_KWHT in kWh/t or KLN_COAL_FIQ302_KGCE in kgce/t) "
+                    "report 0.00 communication dropouts during active kiln runs, flag DROPOUT status and substitute "
+                    "empirical Ridge soft-sensor reconstructions derived from tertiary air, kiln drive amps, hoist "
+                    "current, and cyclone temperatures while keeping frozen thermal actuators locked."
+                ),
+            },
+        ],
     },
     {
         "sop_id": "SOP-GRID-04",
         "title": "EPEX Spot DE-LU Tariff & MaStR Waste-Heat ORC Power Optimization",
         "unit_id": "KILN-01",
+        "source_doc": "Energy & Grid Dispatch Procedure",
+        "section": "Section 2.3",
         "keywords": ["epex", "price", "spot", "power", "orc", "mastr", "electricity", "tariff"],
         "rule_summary": (
             "During extreme DE-LU EPEX Spot peaks (>150 €/MWh), trim excessive ID/cooler fan overdrive and hold "
@@ -444,11 +520,35 @@ STANDARD_OPERATING_PROCEDURES: list[dict[str, Any]] = [
             "Organic Rankine Cycle (6 × 200 kW waste-heat recovery units) to reduce net 110 kV grid import."
         ),
         "safety_constraint": "Never sacrifice negative draft (< -180 Pa) or clinker f-CaO (<= 1.85 wt%) for fan power savings.",
+        "passages": [
+            {
+                "section_id": "2.3.1",
+                "heading": "DE-LU EPEX Spot Peak Shaving & Fan VFD Trimming",
+                "text": (
+                    "When live DE-LU EPEX Spot wholesale electricity prices spike (>= 120 €/MWh or > 150 €/MWh) "
+                    "during steady healthy kiln operation (f-CaO 0.70–1.45 wt% and strong negative draft <= -245 Pa), "
+                    "trim unnecessary tail ID fan (TAIL_IDFAN_IIC103_PV) and cooler head fan (HEAD_FAN_IIC104_PV) "
+                    "VFD overdrive and minor over-burning coal excess to cut hourly electricity cost and grid CO2."
+                ),
+            },
+            {
+                "section_id": "2.3.2",
+                "heading": "MaStR Waste-Heat ORC Offset & Quality-First Guardrails",
+                "text": (
+                    "Net 110 kV grid import deducts CEMEX Rüdersdorf's 6 x 200 kW (1.20 MW) MaStR-registered Organic "
+                    "Rankine Cycle waste-heat power generation whenever active feed exceeds 250 t/h. Under 4-tier "
+                    "lexicographic optimization, electricity and CO2 arbitrage only operates after safety interlocks "
+                    "(Tier 1) and clinker f-CaO <= 1.55 wt% / draft <= -185 Pa targets (Tier 2) are fully satisfied."
+                ),
+            },
+        ],
     },
     {
         "sop_id": "SOP-ENV-05",
         "title": "17. BImSchV Daily Stack Ceiling & Thermal Over-Burning Cap",
         "unit_id": "KILN-01",
+        "source_doc": "Environmental Permit Compliance Guide (17. BImSchV)",
+        "section": "Section 6.1",
         "keywords": ["bimschv", "efue", "nox", "inlet_temp", "emissions", "ruedersdorf"],
         "rule_summary": (
             "CEMEX Rüdersdorf's official eFÜ 17. BImSchV permit enforces daily limits of NOx <= 200 mg/Nm³, "
@@ -456,6 +556,28 @@ STANDARD_OPERATING_PROCEDURES: list[dict[str, Any]] = [
             "(KLN_INLET_TI403_PV) <= 1,110 °C to curb thermal NOx formation and cyclone alkali coating build-up."
         ),
         "safety_constraint": "Reject any setpoint vector projecting kiln inlet temperature > 1,125 °C.",
+        "passages": [
+            {
+                "section_id": "6.1.1",
+                "heading": "17. BImSchV Statutory Daily Stack Emission Ceilings",
+                "text": (
+                    "CEMEX Rüdersdorf Kiln Line 1 operates under 17. BImSchV statutory 24-hour daily mean limits "
+                    "monitored via the eFÜ CEMS portal: NOx (as NO2) <= 200 mg/Nm3, NH3 slip <= 30 mg/Nm3, total "
+                    "dust (Staub) <= 10 mg/Nm3, SO2 <= 350 mg/Nm3, TOC <= 30 mg/Nm3, Hg <= 30 ug/Nm3, and "
+                    "CO <= 800 mg/Nm3."
+                ),
+            },
+            {
+                "section_id": "6.1.2",
+                "heading": "Kiln Inlet Thermal Ceiling & Alkali Coating Prevention",
+                "text": (
+                    "Keep kiln inlet / transition-chamber gas temperature (KLN_INLET_TI403_PV) within 920–1,110 °C "
+                    "(target <= 1,095 °C) to suppress thermal NOx formation, maintain SNCR efficiency, and prevent "
+                    "cyclone alkali coating ring build-up. Interlock IL-05-BIMSCHV strictly rejects any setpoint "
+                    "trajectory projecting inlet temperature > 1,125 °C or < 920 °C."
+                ),
+            },
+        ],
     },
 ]
 
@@ -466,8 +588,9 @@ DEFAULT_SHIFT_LOGS: list[dict[str, str]] = [
         "author": "M. Nowak (Drehofenmeister)",
         "area": "Pyroprocessing",
         "note": (
-            "Historian archive replay note: Morning AutoLab XRF titration jumped to f-CaO = 1.87 wt% as kiln drive "
-            "current dipped to 475 A — burning zone running cold relative to 366 t/h raw meal feed."
+            "2024 SCADA archive replay note (Row #43,894 episode): Morning AutoLab XRF titration jumped to "
+            "f-CaO = 1.87 wt% (>1.85 wt% EN 197-1 limit) as main kiln drive current dipped to 475 A — burning "
+            "zone running cold relative to 366 t/h raw meal feed."
         ),
     },
     {
@@ -475,8 +598,9 @@ DEFAULT_SHIFT_LOGS: list[dict[str, str]] = [
         "author": "T. Brandt (EMSR / Instrumentation)",
         "area": "Instrumentation",
         "note": (
-            "Historian archive anomaly note: Secondary air thermocouple TI401 clamped at exactly 1,071.86 °C and "
-            "EMS kWh/t + kgce/t totalizer registers returning 0.00 over Modbus gateway — use soft-sensor cross-check."
+            "2024 SCADA archive replay anomaly note (Row #2,905 episode): Secondary air thermocouple TI401 "
+            "clamped flat at 1,071.86 °C (8-min sigma = 0.000) and EMS kWh/t + kgce/t totalizer registers "
+            "dropped to 0.00 — IL-03 advisory lockout active, use Ridge soft-sensor cross-check."
         ),
     },
     {
@@ -484,8 +608,9 @@ DEFAULT_SHIFT_LOGS: list[dict[str, str]] = [
         "author": "DE-LU Grid & Rüdersdorf Site Bridge",
         "area": "Energy & Environment",
         "note": (
-            "Coupling real 20-tag 1-minute kiln SCADA telemetry with live DE-LU EPEX Spot tariffs (de-energy-live), "
-            "MaStR 6×200 kW ORC waste-heat units (ABR909052687248), Open-Meteo weather, and Rüdersdorf eFÜ limits."
+            "Replay boundary: 2024 Hebei 1-minute kiln SCADA telemetry (Zhang & Hao, YSU) is paired for "
+            "simulation with live DE-LU EPEX Spot tariffs, CEMEX Rüdersdorf MaStR 6×200 kW ORC units "
+            "(ABR909052687248), Open-Meteo site weather, and Rüdersdorf 17. BImSchV eFÜ limits."
         ),
     },
 ]

@@ -1,0 +1,53 @@
+name: KilnPilot CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  python-tests:
+    name: Python Unit & Guardrail Tests (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run offline unit test suite
+        env:
+          KILNPILOT_OFFLINE: "1"
+        run: python3 -m unittest discover -s tests -v
+
+  frontend-build:
+    name: Frontend Typecheck & Bundle (Node 22)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci || npm install
+
+      - name: TypeScript typecheck
+        working-directory: web
+        run: npm run typecheck
+
+      - name: Build production bundle
+        working-directory: web
+        run: npm run build

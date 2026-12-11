@@ -46,6 +46,11 @@ class LineageAndStoryTestSuite(unittest.TestCase):
             "id",
             "name",
             "origin_badge",
+            "data_type",
+            "status_category",
+            "data_timestamp",
+            "retrieved_at_utc",
+            "fallback_active",
             "geography",
             "time_coverage",
             "volume",
@@ -74,13 +79,15 @@ class LineageAndStoryTestSuite(unittest.TestCase):
         bundle = self.ctrl.get_bootstrap()
         metrics = bundle["real_data_provenance"]["model_validation"]
 
-        for model_key in ("fcao_arx15", "inlet_arx15", "draft_arx15"):
+        for model_key in ("fcao_arx15", "fcao_arx60", "inlet_arx15", "draft_arx15"):
             m = metrics[model_key]
             self.assertEqual(m["baseline_type"], "persistence")
             self.assertIsInstance(m["persistence_mae"], float)
             self.assertIsInstance(m["persistence_r2"], float)
-            self.assertGreaterEqual(m["persistence_r2"], 0.0)
-            self.assertLessEqual(m["persistence_r2"], 1.0)
+            self.assertGreater(m["eligible_rows"], m["sampled_rows"])
+            self.assertEqual(m["purge_gap_min"], 240)
+            self.assertGreater(m["pi80_halfwidth"], 0.0)
+            self.assertGreaterEqual(len(m.get("model_comparison", [])), 3)
             self.assertTrue(str(m["modeling_note"]).strip())
 
         for soft_key in ("soft_secondary_air_c", "soft_unit_power_kwh_t", "soft_std_coal_kgce_t"):
@@ -88,6 +95,9 @@ class LineageAndStoryTestSuite(unittest.TestCase):
             self.assertEqual(m["baseline_type"], "mean")
             self.assertIsNone(m["persistence_mae"])
             self.assertIsNone(m["persistence_r2"])
+            self.assertIsInstance(m.get("mean_baseline_r2"), float)
+            self.assertLess(m["mean_baseline_r2"], 0.0)
+            self.assertGreater(m["test_r2"], 0.0)
             self.assertTrue(str(m["modeling_note"]).strip())
 
     def test_raw_csv_excerpt(self) -> None:

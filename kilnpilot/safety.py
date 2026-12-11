@@ -93,8 +93,8 @@ def verify_setpoint_proposal(
     if (frozen_sensors and thermal_changed) or frozen_actuator_changed:
         ot_status = "BLOCKED"
         fault_names = ", ".join(TAG_SPECS[s].ot_tag for s in frozen_sensors)
-        ot_proj = f"FROZEN tag(s) [{fault_names}] block writes to {', '.join(thermal_changed or frozen_actuator_changed)}"
-        ot_detail = "Real frozen sensor plateau detected in SCADA stream (8-min σ=0.000); automated coal/feed writes locked out."
+        ot_proj = f"FROZEN tag(s) [{fault_names}] blocks simulated setpoint changes to {', '.join(thermal_changed or frozen_actuator_changed)}"
+        ot_detail = "Real frozen sensor plateau detected in SCADA stream (8-min σ=0.000); automated coal/feed simulated control updates locked out."
     elif frozen_sensors or dropout_sensors:
         ot_status = "WARN"
         all_f = [TAG_SPECS[s].ot_tag for s in (*frozen_sensors, *dropout_sensors)]
@@ -176,14 +176,29 @@ def verify_setpoint_proposal(
     else:
         fcao_ok = 0.55 <= proj_1h_fcao <= 1.85
         fcao_status = "PASS" if (fcao_ok and proj_1h_fcao <= 1.58) else ("WARN" if fcao_ok else "BLOCKED")
+    fcao60_m = hist.model_metrics.get("fcao_arx60", {})
+    fcao15_m = hist.model_metrics.get("fcao_arx15", {})
+    inlet15_m = hist.model_metrics.get("inlet_arx15", {})
+    draft15_m = hist.model_metrics.get("draft_arx15", {})
+    fcao60_r2 = float(fcao60_m.get("test_r2", 0.0))
+    fcao15_r2 = float(fcao15_m.get("test_r2", 0.0))
+    sampled_n = int(fcao15_m.get("sampled_rows", getattr(hist, "sampled_model_rows", 0)))
+    eligible_n = int(fcao15_m.get("eligible_rows", getattr(hist, "clean_eligible_rows", hist.clean_active_rows)))
+
     rules.append(
         InterlockRuleResult(
             rule_id="IL-06-EN197-FCAO",
             title="EN 197-1 Clinker Free-Lime (f-CaO) Sintering Spec",
             status=fcao_status,
-            measured_or_projected=f"1h ARX projected f-CaO = {proj_1h_fcao:.2f} wt% (R²=0.802)",
+            measured_or_projected=(
+                f"1h ARX projected f-CaO = {proj_1h_fcao:.2f} wt% "
+                f"(60m R²={fcao60_r2:.3f}, 15m R²={fcao15_r2:.3f})"
+            ),
             limit_spec="0.55 – 1.85 wt% (Target 0.85–1.55%)",
-            detail="Validated via empirical Ridge ARX model trained on 49,522 real active SCADA rows.",
+            detail=(
+                f"Validated via empirical Ridge ARX trained on {sampled_n:,} sampled observations "
+                f"({eligible_n:,} eligible active SCADA rows)."
+            ),
             sop_ref="SOP-PYRO-01",
         )
     )
@@ -215,7 +230,11 @@ def verify_setpoint_proposal(
 
     return {
         "approved_to_stage": len(blocked) == 0,
-        "overall_status": "BLOCKED" if blocked else ("PASS_WITH_WARNINGS" if warnings else "VERIFIED_SAFE"),
+        "overall_status": "BLOCKED" if blocked else ("PASS_WITH_WARNINGS" if warnings else "ALL_GUARDRAILS_PASSED"),
+        "guardrail_disclaimer": (
+            "Application-level deterministic software guardrails for replay simulation — "
+            "not a certified SIL/IEC 61508 Safety Instrumented System (SIS)."
+        ),
         "passed_count": sum(1 for r in rules if r.status != "BLOCKED"),
         "total_rules": len(rules),
         "blocked_reasons": [f"{r.rule_id}: {r.measured_or_projected}" for r in blocked],
@@ -229,8 +248,11 @@ def verify_setpoint_proposal(
             "four_hour_cumulative_savings_eur": cum_4h_eur,
             "projected_1h": {
                 "free_lime_pct": round(proj_1h_fcao, 2),
+                "free_lime_pi80": round(float(fcao60_m.get("pi80_halfwidth", 0.0)), 3),
                 "kiln_inlet_temp_c": round(traj[3]["kiln_inlet_temp_c"], 1),
+                "kiln_inlet_pi80": round(float(inlet15_m.get("pi80_halfwidth", 0.0)) * 1.6, 1),
                 "kiln_hood_draft_pa": round(traj[3]["kiln_hood_draft_pa"], 1),
+                "kiln_hood_draft_pi80": round(float(draft15_m.get("pi80_halfwidth", 0.0)) * 1.4, 1),
                 "net_power_mw": round(c0["net_power_mw"], 2),
                 "clinker_tph": round(c0["clinker_tph"], 1),
             },

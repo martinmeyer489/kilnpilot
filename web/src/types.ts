@@ -1,12 +1,21 @@
 import {
   DataLineagePayload,
+  LineageSourceItem,
+  ModelComparisonEntry,
   ModelValidationMetric,
   OriginBadgeType,
 } from "./DataLineagePanel";
 import { MultiVerticalPayload } from "./MultiVerticalPanel";
 import type { LiveTicker } from "./LiveTelemetryPanel";
 
-export type { LiveTicker };
+export type {
+  DataLineagePayload,
+  LineageSourceItem,
+  LiveTicker,
+  ModelComparisonEntry,
+  ModelValidationMetric,
+  OriginBadgeType,
+};
 
 export interface Actuators {
   kiln_feed_tph: number;
@@ -76,7 +85,8 @@ export interface TrajectoryPoint {
 
 export interface VerificationResult {
   approved_to_stage: boolean;
-  overall_status: "VERIFIED_SAFE" | "PASS_WITH_WARNINGS" | "BLOCKED";
+  overall_status: "ALL_GUARDRAILS_PASSED" | "PASS_WITH_WARNINGS" | "BLOCKED" | "VERIFIED_SAFE" | string;
+  guardrail_disclaimer?: string;
   passed_count: number;
   total_rules: number;
   blocked_reasons: string[];
@@ -94,6 +104,9 @@ export interface VerificationResult {
       kiln_hood_draft_pa: number;
       net_power_mw: number;
       clinker_tph: number;
+      free_lime_pi80?: number;
+      kiln_inlet_pi80?: number;
+      kiln_hood_draft_pi80?: number;
     };
   };
   trajectory_4h: TrajectoryPoint[];
@@ -113,6 +126,45 @@ export interface SetpointRow {
   changed: boolean;
 }
 
+export interface CitedSop {
+  sop_id: string;
+  title: string;
+  safety_constraint: string;
+  section_id?: string;
+  heading?: string;
+  source_doc?: string;
+  passage_excerpt?: string;
+  bm25_score?: number;
+  confidence?: number;
+}
+
+export interface StructuredAnalysis {
+  diagnosis: string;
+  evidence: string[];
+  possible_causes: string[];
+  recommended_next_steps: string[];
+  uncertainties: string[];
+  sop_references: Array<{ sop_id: string; section: string; confidence: number }>;
+  insufficient_evidence: boolean;
+}
+
+export interface CandidateTradeoff {
+  strategy_id: string;
+  label: string;
+  selected: boolean;
+  tier1_feasible: boolean;
+  guardrails_passed: number;
+  total_rules: number;
+  blocked_reasons: string[];
+  tier2_constraint_gap: number;
+  tier3_cost_delta_eur_h: number;
+  tier3_co2_delta_kg_h: number;
+  tier4_intervention_pct: number;
+  projected_1h_fcao: number;
+  projected_1h_draft: number;
+  why_ranked: string;
+}
+
 export interface Recommendation {
   strategy_id: string;
   engine_mode: string;
@@ -121,12 +173,36 @@ export interface Recommendation {
   headline: string;
   diagnosis: string;
   deterministic_rationale: string;
-  cited_sops: Array<{ sop_id: string; title: string; safety_constraint: string }>;
+  cited_sops: CitedSop[];
+  sop_insufficient_evidence?: boolean;
+  structured_analysis?: StructuredAnalysis;
+  optimization_method?: string;
+  candidate_tradeoffs?: CandidateTradeoff[];
+  read_only_tools_available?: string[];
   proposed_actuators: Actuators;
   setpoint_table: SetpointRow[];
   verification: VerificationResult;
   tool_trace: Array<{ step: number; tool: string; status: string; output: string }>;
   candidates_evaluated: number;
+}
+
+export interface StructuredQaAnswer {
+  diagnosis?: string;
+  answer?: string;
+  evidence?: string[];
+  possible_causes?: string[];
+  recommended_next_steps?: string[];
+  uncertainties?: string[];
+  sop_references?: Array<{ sop_id: string; section?: string; confidence?: number }>;
+  insufficient_evidence?: boolean;
+}
+
+export interface QaReply {
+  answer: string;
+  mode: string;
+  cited_sops: string[];
+  insufficient_evidence?: boolean;
+  structured_answer?: StructuredQaAnswer | null;
 }
 
 export interface OtPacket {
@@ -186,6 +262,8 @@ export interface BootstrapPayload {
   real_data_provenance: {
     kiln_scada_rows: number;
     kiln_clean_train_rows: number;
+    kiln_eligible_active_rows?: number;
+    kiln_sampled_model_rows?: number;
     kiln_time_range: string;
     model_validation: Record<string, ModelValidationMetric>;
     substation_15m: {

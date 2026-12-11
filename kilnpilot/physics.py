@@ -179,6 +179,12 @@ def simulate_empirical_trajectory(
     cur_draft = initial_state.kiln_hood_draft_pa
     c4_avg = 0.5 * (initial_state.c4a_outlet_temp_c + initial_state.c4b_outlet_temp_c)
 
+    prev_row = hist.get_row(max(0, initial_state.scada_row_idx - 15))
+    prev_fcao = float(prev_row["free_lime_pct"]) if float(prev_row["free_lime_pct"]) > 0.4 else cur_fcao
+    prev_inlet = float(prev_row["kiln_inlet_temp_c"])
+    prev_draft = float(prev_row["kiln_hood_draft_pa"])
+    prev_tail_fan = float(prev_row["tail_fan_amps"])
+
     # Fan electrical delta (3-phase motor power ~ √3 * V * I * pf; ~6kV VFD tail fan + 380V/6kV head fan)
     d_tail_amps = candidate.tail_fan_amps - base_act.tail_fan_amps
     d_head_amps = candidate.head_fan_amps - base_act.head_fan_amps
@@ -212,7 +218,15 @@ def simulate_empirical_trajectory(
             base_feed_tph=base_act.kiln_feed_tph,
             base_coal_tph=base_act.calciner_coal_tph,
             base_tail_fan_amps=base_act.tail_fan_amps,
+            prev_fcao=prev_fcao,
+            prev_inlet_c=prev_inlet,
+            prev_draft_pa=prev_draft,
+            prev_tail_fan_amps=prev_tail_fan,
         )
+        prev_fcao = cur_fcao
+        prev_inlet = cur_inlet
+        prev_draft = cur_draft
+        prev_tail_fan = base_act.tail_fan_amps if i == 0 else candidate.tail_fan_amps
         cur_fcao = arx["free_lime_pct"]
         cur_inlet = arx["kiln_inlet_temp_c"]
         cur_draft = arx["kiln_hood_draft_pa"]
@@ -226,8 +240,11 @@ def simulate_empirical_trajectory(
                 "net_power_mw": round(net_mw, 2),
                 "clinker_tph": round(clinker_tph, 1),
                 "free_lime_pct": round(cur_fcao, 2),
+                "free_lime_pi80": arx["free_lime_pi80"],
                 "kiln_inlet_temp_c": round(cur_inlet, 1),
+                "inlet_pi80": arx["inlet_pi80"],
                 "kiln_hood_draft_pa": round(cur_draft, 1),
+                "draft_pi80": arx["draft_pi80"],
                 "elec_cost_eur_h": round(elec_cost, 2),
                 "net_cost_eur_h": round(elec_cost + coal_cost_eur_h, 2),
                 "grid_co2_kg_h": round(net_mw * c, 1),

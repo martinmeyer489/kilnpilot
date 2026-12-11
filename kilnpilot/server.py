@@ -1,13 +1,18 @@
 """HTTP API + Real-Data Historian Replay Controller + Static Control Room SPA Server."""
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import replace
+import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import mimetypes
 import os
 from pathlib import Path
+import re
 import threading
+import time
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -36,6 +41,84 @@ from .storage import RuntimeStore
 ROOT_DIR = Path(__file__).resolve().parent.parent
 WEB_DIST_DIR = ROOT_DIR / "web" / "dist"
 DEFAULT_DB_PATH = ROOT_DIR / "data" / "runtime.db"
+
+MAX_BODY_BYTES = 16384
+DEFAULT_RATE_LIMIT_RPM = 120
+_VALID_ACTUATOR_KEYS = frozenset(
+    {"kiln_feed_tph", "calciner_coal_tph", "tail_fan_amps", "head_fan_amps"}
+)
+_OPERATOR_ONLY_ROUTES = frozenset({"/api/approve", "/api/reject", "/api/shift-log"})
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+class _PayloadTooLargeError(Exception):
+    """Raised when an HTTP request body exceeds MAX_BODY_BYTES."""
+
+
+def _sanitize_text(val: Any, *, default: str = "", max_len: int = 400) -> str:
+    if val is None:
+        return default
+    if not isinstance(val, str):
+        val = str(val)
+    cleaned = _CTRL_CHARS_RE.sub(" ", val).strip()
+    if len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].strip()
+    return cleaned or default
+
+
+def _parse_int_param(val: Any, default: int, name: str) -> int:
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        raise ValueError(f"Invalid integer for '{name}': boolean not permitted")
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float):
+        if not math.isfinite(val) or not val.is_integer():
+            raise ValueError(f"Invalid integer for '{name}': must be a finite whole number")
+        return int(val)
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return default
+        try:
+            return int(s)
+        except ValueError as exc:
+            raise ValueError(f"Invalid integer for '{name}': {val!r}") from exc
+    raise ValueError(f"Invalid integer for '{name}'")
+
+
+def _validate_actuator_overrides(overrides: Any) -> dict[str, float]:
+    if not isinstance(overrides, dict):
+        raise ValueError("actuators must be a JSON object")
+    cleaned: dict[str, float] = {}
+    for key, val in overrides.items():
+        if key not in _VALID_ACTUATOR_KEYS:
+            raise ValueError(f"Unknown actuator key: {key!r}")
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+            raise ValueError(f"Invalid actuator value for {key!r}: must be a finite number")
+        cleaned[key] = float(val)
+    return cleaned
+
+
+def _normalize_origin_set(raw_origins: set[str] | list[str] | str | None) -> set[str]:
+    if raw_origins is None:
+        return set()
+    if isinstance(raw_origins, str):
+        items = [part.strip() for part in raw_origins.split(",") if part.strip()]
+    else:
+        items = [str(part).strip() for part in raw_origins if str(part).strip()]
+    out: set[str] = set()
+    for item in items:
+        if item.lower() == "null":
+            continue
+        parsed = urlsplit(item)
+        netloc = parsed.netloc.lower()
+        if netloc:
+            out.add(netloc)
+        elif "://" not in item and "/" not in item:
+            out.add(item.lower())
+    return out
 
 
 class PlantController:
@@ -108,11 +191,21 @@ class PlantController:
                 shift_logs=shift_logs,
                 historian=self.historian,
             )
+        fcao_m = (self.historian.model_metrics or {}).get("fcao_arx15") or {}
+        sampled_fallback = int(fcao_m.get("train_rows", 0)) + int(fcao_m.get("test_rows", 0))
         return {
             "plant_catalog": export_semantic_catalog(),
             "real_data_provenance": {
                 "kiln_scada_rows": self.historian.row_count,
-                "kiln_clean_train_rows": self.historian.clean_active_rows,
+                "kiln_eligible_active_rows": int(
+                    getattr(self.historian, "clean_eligible_rows", self.historian.clean_active_rows)
+                ),
+                "kiln_sampled_model_rows": int(
+                    getattr(self.historian, "sampled_model_rows", sampled_fallback or self.historian.clean_active_rows)
+                ),
+                "kiln_clean_train_rows": int(
+                    getattr(self.historian, "sampled_model_rows", self.historian.clean_active_rows)
+                ),
                 "kiln_time_range": f"{self.historian.timestamps[0]} → {self.historian.timestamps[-1]}",
                 "model_validation": self.historian.model_metrics,
                 "substation_15m": self.substation_15m,
@@ -185,8 +278,9 @@ class PlantController:
 
     def seek_real_row(self, row_idx: int) -> dict[str, Any]:
         """Jump directly to any of the 80,882 real 1-minute SCADA rows (0 .. 80,881)."""
+        parsed_idx = _parse_int_param(row_idx, 0, "row_idx")
         with self._lock:
-            clamped = max(0, min(self.historian.row_count - 1, int(row_idx)))
+            clamped = max(0, min(self.historian.row_count - 1, parsed_idx))
             slot = self.market_curve["slots"][self.cursor_idx]
             orc_mw = float(self.site_context["mastr"].get("orc_waste_heat_total_mw", 1.20))
             self.state = build_state_from_real_row(
@@ -202,8 +296,9 @@ class PlantController:
             return self._compute_bundle_unlocked(refresh_rec=True)
 
     def preview_what_if(self, actuator_overrides: dict[str, Any]) -> dict[str, Any]:
+        cleaned = _validate_actuator_overrides(actuator_overrides)
         with self._lock:
-            cand = Actuators.from_mapping(self.state.actuators, actuator_overrides)
+            cand = Actuators.from_mapping(self.state.actuators, cleaned)
             ot = build_ot_snapshot(self.state, historian=self.historian)
             slots = self.market_curve["slots"]
             horizon_slots = [slots[(self.cursor_idx + k) % len(slots)] for k in range(16)]
@@ -224,9 +319,18 @@ class PlantController:
                 "verification": ver,
             }
 
-    def approve_and_execute(self, actuator_overrides: dict[str, Any], operator_note: str = "") -> tuple[bool, dict[str, Any]]:
+    def approve_and_apply_replay(
+        self,
+        actuator_overrides: dict[str, Any],
+        operator_note: str = "",
+        actor: str = "Demo Visitor (Replay Only)",
+    ) -> tuple[bool, dict[str, Any]]:
+        cleaned = _validate_actuator_overrides(actuator_overrides)
+        clean_note = _sanitize_text(operator_note, default="", max_len=400)
+        clean_actor = _sanitize_text(actor, default="Demo Visitor (Replay Only)", max_len=80)
+
         with self._lock:
-            cand = Actuators.from_mapping(self.state.actuators, actuator_overrides)
+            cand = Actuators.from_mapping(self.state.actuators, cleaned)
             ot = build_ot_snapshot(self.state, historian=self.historian)
             slots = self.market_curve["slots"]
             horizon_slots = [slots[(self.cursor_idx + k) % len(slots)] for k in range(16)]
@@ -248,11 +352,11 @@ class PlantController:
                     event_type="INTERLOCK_BLOCKED",
                     scenario_id=self.state.scenario_id,
                     actor="Deterministic Safety Gate",
-                    summary=f"Blocked unsafe DCS write @ Row #{self.state.scada_row_idx}: {'; '.join(ver['blocked_reasons'])}",
+                    summary=f"Blocked unsafe simulated setpoint @ Row #{self.state.scada_row_idx}: {'; '.join(ver['blocked_reasons'])}",
                     payload={"candidate": cand.to_dict(), "blocked_reasons": ver["blocked_reasons"]},
                 )
                 return False, {
-                    "error": "Safety interlock blocked setpoint execution",
+                    "error": "Safety interlock blocked simulated setpoint",
                     "verification": ver,
                     "audit_trail": self.store.list_audit_events(),
                 }
@@ -265,7 +369,7 @@ class PlantController:
                 if abs(new_act[k] - prev_act[k]) > 0.05
             ) or "steady setpoints confirmed"
 
-            # Apply empirical 15-min ARX response on top of current state and advance market slot
+            # Apply empirical 15-min ARX response on top of current replay state and advance market slot
             proj_1h = ver["impact"]["projected_1h"]
             self.cursor_idx = (self.cursor_idx + 1) % len(slots)
             next_slot = slots[self.cursor_idx]
@@ -290,31 +394,43 @@ class PlantController:
             )
             self._cached_rec = None
 
-            note_suffix = f" ({operator_note.strip()})" if operator_note.strip() else ""
+            note_suffix = f" ({clean_note})" if clean_note else ""
             self.store.record_audit(
                 event_type="PROPOSAL_APPROVED",
                 scenario_id=self.state.scenario_id,
-                actor="Shift Supervisor (Human-in-the-Loop)",
-                summary=f"Approved verified setpoints ({changed_desc}){note_suffix}",
+                actor=clean_actor,
+                summary=f"Simulated setpoint change applied to replay ({changed_desc}){note_suffix}",
                 payload={"previous": prev_act, "applied": new_act, "proj_1h": proj_1h},
             )
             return True, self._compute_bundle_unlocked(refresh_rec=True)
 
-    def reject_proposal(self, reason: str) -> dict[str, Any]:
+    approve_and_execute = approve_and_apply_replay
+
+    def reject_proposal(
+        self,
+        reason: str,
+        actor: str = "Demo Visitor (Replay Only)",
+    ) -> dict[str, Any]:
+        clean_reason = _sanitize_text(
+            reason,
+            default="Operator elected to continue monitoring replay trajectory.",
+            max_len=400,
+        )
+        clean_actor = _sanitize_text(actor, default="Demo Visitor (Replay Only)", max_len=80)
         with self._lock:
-            clean_reason = reason.strip() or "Operator elected to continue monitoring real DCS trajectory."
             self.store.record_audit(
                 event_type="PROPOSAL_REJECTED",
                 scenario_id=self.state.scenario_id,
-                actor="Shift Supervisor (Human-in-the-Loop)",
-                summary=f"Rejected recommendation @ Row #{self.state.scada_row_idx} — {clean_reason}",
+                actor=clean_actor,
+                summary=f"Rejected simulated recommendation @ Row #{self.state.scada_row_idx} — {clean_reason}",
                 payload={"scada_row_idx": self.state.scada_row_idx},
             )
             return self._compute_bundle_unlocked(refresh_rec=False)
 
     def step_real_historian(self, minutes: int = 15) -> dict[str, Any]:
         """Replay actual recorded consecutive minutes from the 80,882-row SCADA CSV archive."""
-        delta_m = max(1, min(240, int(minutes)))
+        parsed_m = _parse_int_param(minutes, 15, "minutes")
+        delta_m = max(1, min(240, parsed_m))
         with self._lock:
             slots = self.market_curve["slots"]
             if delta_m >= 15:
@@ -341,52 +457,196 @@ class PlantController:
             return self._compute_bundle_unlocked(refresh_rec=True)
 
     def add_shift_note(self, author: str, area: str, note: str) -> dict[str, Any]:
-        if not note.strip():
+        clean_note = _sanitize_text(note, default="", max_len=1000)
+        if not clean_note:
             raise ValueError("Shift note cannot be empty")
+        clean_author = _sanitize_text(author, default="Leitstand Operator", max_len=60)
+        clean_area = _sanitize_text(area, default="Pyroprocessing", max_len=40)
         with self._lock:
-            entry = self.store.add_shift_log(author=author, area=area, note=note)
+            entry = self.store.add_shift_log(author=clean_author, area=clean_area, note=clean_note)
             self.store.record_audit(
                 event_type="SHIFT_LOG_INGESTED",
                 scenario_id=self.state.scenario_id,
                 actor=entry["author"],
-                summary=f"Ingested shift handover note ({entry['area']}): {note.strip()[:90]}",
+                summary=f"Ingested shift handover note ({entry['area']}): {clean_note[:90]}",
             )
             return self._compute_bundle_unlocked(refresh_rec=True)
 
     def ask_copilot(self, question: str) -> dict[str, Any]:
-        if not question.strip():
+        clean_q = _sanitize_text(question, default="", max_len=1000)
+        if not clean_q:
             raise ValueError("Question cannot be empty")
         with self._lock:
             bundle = self._compute_bundle_unlocked(refresh_rec=False)
             return answer_operator_question(
-                question=question,
+                question=clean_q,
                 state=self.state,
                 ot_snapshot=bundle["ot"],
                 recommendation=bundle["recommendation"],
                 site_context=self.site_context,
+                shift_logs=bundle["shift_logs"],
+                historian=self.historian,
+                market_curve=self.market_curve,
+                cursor_idx=self.cursor_idx,
             )
 
 
-def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST_DIR):
+def _resolve_rate_limit_rpm(rate_limit_rpm: int | None) -> int:
+    if rate_limit_rpm is not None:
+        return max(0, int(rate_limit_rpm))
+    raw = os.environ.get("KILNPILOT_RATE_LIMIT_RPM", str(DEFAULT_RATE_LIMIT_RPM)).strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return DEFAULT_RATE_LIMIT_RPM
+
+
+def _resolve_auth_tokens(auth_tokens: dict[str, dict[str, str]] | None) -> dict[str, dict[str, str]]:
+    if auth_tokens is not None:
+        return {
+            str(k): {
+                "actor": _sanitize_text((v or {}).get("actor"), default="Authenticated User", max_len=60),
+                "role": str((v or {}).get("role") or "viewer").strip().lower(),
+            }
+            for k, v in auth_tokens.items()
+            if str(k).strip()
+        }
+    raw = os.environ.get("KILNPILOT_AUTH_TOKENS", "").strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    for k, v in parsed.items():
+        if isinstance(k, str) and k.strip() and isinstance(v, dict):
+            out[k] = {
+                "actor": _sanitize_text(v.get("actor"), default="Authenticated User", max_len=60),
+                "role": str(v.get("role") or "viewer").strip().lower(),
+            }
+    return out
+
+
+def create_http_handler(
+    controller: PlantController,
+    static_dir: Path = WEB_DIST_DIR,
+    *,
+    rate_limit_rpm: int | None = None,
+    auth_tokens: dict[str, dict[str, str]] | None = None,
+    allowed_origins: set[str] | None = None,
+):
+    effective_rpm = _resolve_rate_limit_rpm(rate_limit_rpm)
+    effective_tokens = _resolve_auth_tokens(auth_tokens)
+    effective_origins = (
+        _normalize_origin_set(allowed_origins)
+        if allowed_origins is not None
+        else _normalize_origin_set(os.environ.get("KILNPILOT_ALLOWED_ORIGINS", ""))
+    )
+    rate_lock = threading.Lock()
+    rate_buckets: dict[str, deque[float]] = {}
+
     class KilnPilotHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
-        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        def _send_security_headers(self) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "same-origin")
+
+        def _send_json(
+            self,
+            status: int,
+            payload: dict[str, Any],
+            extra_headers: dict[str, str] | None = None,
+        ) -> None:
             raw = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
+            if extra_headers:
+                for hk, hv in extra_headers.items():
+                    self.send_header(hk, hv)
+            self._send_security_headers()
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(raw)
 
         def _read_json_body(self) -> dict[str, Any]:
-            length = int(self.headers.get("Content-Length") or 0)
-            if length <= 0:
+            te = (self.headers.get("Transfer-Encoding") or "").strip().lower()
+            if "chunked" in te:
+                raise ValueError("Chunked transfer encoding is not supported")
+            raw_cl = self.headers.get("Content-Length")
+            if raw_cl is None:
                 return {}
-            raw = self.rfile.read(length).decode("utf-8")
-            return json.loads(raw) if raw else {}
+            try:
+                length = int(raw_cl.strip())
+            except ValueError as exc:
+                raise ValueError("Invalid Content-Length header") from exc
+            if length < 0:
+                raise ValueError("Negative Content-Length header")
+            if length > MAX_BODY_BYTES:
+                raise _PayloadTooLargeError("Payload too large")
+            if length == 0:
+                return {}
+            raw_bytes = self.rfile.read(length)
+            if len(raw_bytes) > MAX_BODY_BYTES:
+                raise _PayloadTooLargeError("Payload too large")
+            try:
+                raw_text = raw_bytes.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ValueError("Request body must be valid UTF-8") from exc
+            if not raw_text.strip():
+                return {}
+            parsed = json.loads(raw_text)
+            if not isinstance(parsed, dict):
+                raise ValueError("Request JSON body must be an object")
+            return parsed
+
+        def _check_rate_limit(self) -> int | None:
+            if effective_rpm <= 0:
+                return None
+            client_ip = str(self.client_address[0]) if self.client_address else "unknown"
+            now = time.monotonic()
+            cutoff = now - 60.0
+            with rate_lock:
+                dq = rate_buckets.setdefault(client_ip, deque())
+                while dq and dq[0] <= cutoff:
+                    dq.popleft()
+                if len(dq) >= effective_rpm:
+                    return max(1, int(math.ceil(60.0 - (now - dq[0]))))
+                dq.append(now)
+            return None
+
+        def _check_csrf_origin(self) -> bool:
+            origin = self.headers.get("Origin")
+            if origin is None or not origin.strip():
+                return True
+            origin_netloc = urlsplit(origin.strip()).netloc.lower()
+            if not origin_netloc:
+                return False
+            host_header = (self.headers.get("Host") or "").strip().lower()
+            if host_header and origin_netloc == host_header:
+                return True
+            if effective_origins and origin_netloc in effective_origins:
+                return True
+            return False
+
+        def _authenticate_post(self) -> dict[str, str] | None:
+            if not effective_tokens:
+                return None
+            auth_hdr = (self.headers.get("Authorization") or "").strip()
+            parts = auth_hdr.split(None, 1)
+            if len(parts) != 2 or parts[0].lower() != "bearer":
+                return None
+            presented = parts[1].strip()
+            for tok, principal in effective_tokens.items():
+                if hmac.compare_digest(presented, tok):
+                    return principal
+            return None
 
         def do_HEAD(self) -> None:
             self.do_GET()
@@ -459,6 +719,7 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
                     self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
                     self.send_header("Pragma", "no-cache")
                     self.send_header("Expires", "0")
+                    self._send_security_headers()
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     if self.command != "HEAD":
@@ -468,37 +729,100 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
 
         def do_POST(self) -> None:
             path = urlsplit(self.path).path
+
+            retry_after = self._check_rate_limit()
+            if retry_after is not None:
+                self._send_json(
+                    429,
+                    {"error": "Rate limit exceeded", "retry_after_s": retry_after},
+                    extra_headers={"Retry-After": str(retry_after)},
+                )
+                return
+
+            if not self._check_csrf_origin():
+                self._send_json(403, {"error": "Cross-origin POST rejected (CSRF check)"})
+                return
+
+            principal: dict[str, str] | None = None
+            if effective_tokens:
+                principal = self._authenticate_post()
+                if principal is None:
+                    self._send_json(
+                        401,
+                        {"error": "Authentication required (missing or invalid Bearer token)"},
+                        extra_headers={"WWW-Authenticate": "Bearer"},
+                    )
+                    return
+                if path in _OPERATOR_ONLY_ROUTES and principal.get("role") != "operator":
+                    self._send_json(403, {"error": "Forbidden: operator role required"})
+                    return
+
             try:
                 body = self._read_json_body()
+                verified_actor = (
+                    principal["actor"] if principal is not None else "Demo Visitor (Replay Only)"
+                )
                 if path == "/api/scenario":
-                    self._send_json(200, controller.switch_scenario(str(body.get("scenario_id", ""))))
+                    scen = body.get("scenario_id", "")
+                    if not isinstance(scen, str):
+                        raise ValueError("scenario_id must be a string")
+                    self._send_json(200, controller.switch_scenario(scen))
                 elif path == "/api/seek":
-                    self._send_json(200, controller.seek_real_row(int(body.get("row_idx", 0))))
+                    row_idx = _parse_int_param(body.get("row_idx"), 0, "row_idx")
+                    self._send_json(200, controller.seek_real_row(row_idx))
                 elif path == "/api/simulate":
-                    self._send_json(200, controller.preview_what_if(body.get("actuators") or {}))
+                    acts = body.get("actuators")
+                    if acts is None:
+                        acts = {}
+                    self._send_json(200, controller.preview_what_if(acts))
                 elif path == "/api/approve":
-                    ok, res = controller.approve_and_execute(
-                        body.get("actuators") or {},
-                        str(body.get("operator_note", "")),
+                    acts = body.get("actuators")
+                    if acts is None:
+                        acts = {}
+                    ok, res = controller.approve_and_apply_replay(
+                        acts,
+                        str(body.get("operator_note") or ""),
+                        actor=verified_actor,
                     )
                     self._send_json(200 if ok else 409, res)
                 elif path == "/api/reject":
-                    self._send_json(200, controller.reject_proposal(str(body.get("reason", ""))))
+                    self._send_json(
+                        200,
+                        controller.reject_proposal(
+                            str(body.get("reason") or ""),
+                            actor=verified_actor,
+                        ),
+                    )
                 elif path in ("/api/step", "/api/replay"):
-                    self._send_json(200, controller.step_real_historian(int(body.get("minutes", 15))))
+                    mins = _parse_int_param(body.get("minutes"), 15, "minutes")
+                    self._send_json(200, controller.step_real_historian(mins))
                 elif path == "/api/shift-log":
+                    author = (
+                        principal["actor"]
+                        if principal is not None
+                        else _sanitize_text(
+                            body.get("author"),
+                            default="Leitstand Operator",
+                            max_len=60,
+                        )
+                    )
                     self._send_json(
                         200,
                         controller.add_shift_note(
-                            author=str(body.get("author", "Leitstand Operator")),
-                            area=str(body.get("area", "Pyroprocessing")),
-                            note=str(body.get("note", "")),
+                            author=author,
+                            area=str(body.get("area") or "Pyroprocessing"),
+                            note=str(body.get("note") or ""),
                         ),
                     )
                 elif path == "/api/ask":
-                    self._send_json(200, controller.ask_copilot(str(body.get("question", ""))))
+                    q = body.get("question", "")
+                    if not isinstance(q, str):
+                        raise ValueError("question must be a string")
+                    self._send_json(200, controller.ask_copilot(q))
                 else:
                     self._send_json(404, {"error": f"Unknown endpoint {path}"})
+            except _PayloadTooLargeError:
+                self._send_json(413, {"error": "Payload too large"})
             except ValueError as exc:
                 self._send_json(400, {"error": str(exc)})
             except Exception as exc:
@@ -512,7 +836,7 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
     return KilnPilotHandler
 
 
-def run_server(host: str = "0.0.0.0", port: int = 8098) -> None:
+def run_server(host: str = "127.0.0.1", port: int = 8098) -> None:
     controller = PlantController()
     if os.environ.get("KILNPILOT_OFFLINE") != "1":
         warm_live_telemetry_async(
