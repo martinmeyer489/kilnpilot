@@ -2148,7 +2148,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
         }}
         type="button"
         onClick={() => handleSelectUnitAndFocus("PREHEATER-C2-C4")}
-        style={pinCardStyle("PREHEATER-C2-C4")}
+        className="scene-pin" style={pinCardStyle("PREHEATER-C2-C4")}
       >
         <div className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: "#7dd3fc", marginBottom: 2 }}>
           1. Preheater &amp; Feed
@@ -2175,7 +2175,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
         }}
         type="button"
         onClick={() => handleSelectUnitAndFocus("CALCINER-01")}
-        style={pinCardStyle("CALCINER-01", pinSummary.draftHigh, pinSummary.draftWarn && !pinSummary.draftHigh)}
+        className="scene-pin" style={pinCardStyle("CALCINER-01", pinSummary.draftHigh, pinSummary.draftWarn && !pinSummary.draftHigh)}
       >
         <div className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: "#fbbf24", marginBottom: 2 }}>
           2. Calciner &amp; Draft
@@ -2208,7 +2208,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
         }}
         type="button"
         onClick={() => handleSelectUnitAndFocus("KILN-01")}
-        style={pinCardStyle("KILN-01", pinSummary.isLocked)}
+        className="scene-pin" style={pinCardStyle("KILN-01", pinSummary.isLocked)}
       >
         <div
           className="mono"
@@ -2264,7 +2264,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
         }}
         type="button"
         onClick={() => handleSelectUnitAndFocus("COOLER-ORC-01")}
-        style={pinCardStyle("COOLER-ORC-01", pinSummary.secFrozen || pinSummary.freeLimeBad)}
+        className="scene-pin" style={pinCardStyle("COOLER-ORC-01", pinSummary.secFrozen || pinSummary.freeLimeBad)}
       >
         <div className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: "#34d399", marginBottom: 2 }}>
           4. Cooler, ORC &amp; Lab
