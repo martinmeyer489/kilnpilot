@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .agent import answer_operator_question, generate_copilot_recommendation
+from .lineage import METRIC_GLOSSARY, build_data_lineage, build_plain_english_story
 from .market_feed import get_market_curve, pick_cursor_for_mode
 from .multi_vertical import get_multi_vertical_showcase
 from .ot_ingestion import build_ot_snapshot
@@ -139,6 +140,16 @@ class PlantController:
             },
             "ot": ot,
             "recommendation": self._cached_rec,
+            "story": build_plain_english_story(self.state, ot, self._cached_rec),
+            "data_lineage": build_data_lineage(
+                state=self.state,
+                historian=self.historian,
+                market_curve=self.market_curve,
+                site_context=self.site_context,
+                german_plants=self.german_plants,
+                substation_15m=self.substation_15m,
+            ),
+            "metric_glossary": METRIC_GLOSSARY,
             "multi_vertical": get_multi_vertical_showcase(self.state.epex_price_eur_mwh),
             "shift_logs": shift_logs,
             "audit_trail": self.store.list_audit_events(),

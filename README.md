@@ -9,7 +9,24 @@
 ![Compliance](https://img.shields.io/badge/Governance-EU_AI_Act_Art.14_%7C_17._BImSchV_%7C_EN_197--1-f59e0b?style=flat-square)
 [![Live Control Room](https://img.shields.io/badge/Live_Demo-kiln.martin--agent.win-10b981?style=flat-square)](https://kiln.martin-agent.win)
 
-![KilnPilot Real-Data Operator Control Room](docs/control-room-preview.png)
+![KilnPilot Interactive 3D Cement Plant Control Room](docs/control-room-preview.png)
+
+---
+
+## Interactive 3D Cement Plant & Plain-English Control Room
+
+First-time visitors understand what is happening in 5 seconds via a **Plain-English Situation Hero Banner**, **4 real-factory story presets**, and a live **Three.js WebGL 3D Digital Twin** (`web/src/Kiln3DScene.tsx`, with automatic 2D schematic fallback):
+- **4 Selectable 3D Assemblies Driven by Real Sensors:** Raw Meal Silo & 5-Stage Cyclone Preheater Tower, Inline Calciner & Spinning Tail ID Fan, -3.5° Inclined 68 m Rotating Kiln with live burner flame, and Grate Clinker Cooler + 6 MaStR Waste-Heat ORC Skids + 110 kV Grid Pylon.
+- **Visual Fault Storytelling & Live What-If Feedback:** 4 camera presets (`Full Plant`, `Preheater Tower`, `Kiln & Flame`, `Cooler & Grid`), frozen-thermocouple beacon & burner safety-lock halo (`Row #2,905`), red hood-blowback particles (`Row #50,989`), and real-time What-If flame/fan animations.
+- **4-Color Provenance Badges on Every Card:** `RECORDED SCADA` · `LIVE API` · `OFFICIAL REGISTER` · `MODEL FORECAST`, plus a **"Where is the data from?"** inspector showing raw unmodified CSV/JSON lines per source.
+
+![KilnPilot 3D Safety Lockout — Frozen Thermocouple Beacon](docs/kiln-3d-frozen.png)
+
+---
+
+## Data Lineage & Provenance Inspector ("Where Every Number Comes From")
+
+![KilnPilot 8-Source Data Lineage & Raw Sample Explorer](docs/data-lineage-preview.png)
 
 ---
 
@@ -45,8 +62,9 @@ Walking onto an industrial plant floor as a Forward Deployed Engineer means conf
    - KilnPilot distinguishes **sample-and-hold lab/EMS registers** from **continuous DCS thermocouples and motor current transmitters**, automatically catching genuine frozen sensors in the 2024 archive—such as **Row `#2,905` (`2024-03-12 00:25`)**, where `COOL_SEC_TI401_PV` (`二次风温平均值`) freezes flat at `1,071.86 °C` ($\sigma_8 = 0.000$) and `HEAD_FAN_IIC104_PV` freezes at `49.05 A` while raw meal feed (`400.66 t/h`) and kiln drive torque (`766.1 A`) are actively moving, alongside `0.00` Modbus dropouts on `窑系统单位电耗` and `吨熟料标煤耗`.
 2. **Pure-Python Empirical Ridge ARX & Soft-Sensor Identification (`kilnpilot/real_data.py`):**
    - At startup (`< 1.5 s`, zero `numpy`/`scipy` dependencies), a Gauss-Jordan Ridge normal-equation solver trains 15-minute ARX transition models and soft-sensor reconstructors across **49,522 clean active-production rows** and evaluates them on a strict **chronological 20% out-of-sample holdout**:
-     - **15-min Clinker Free-Lime ARX (`fcao_arx15`):** Holdout **$R^2 = 0.800$**, $\text{MAE} = 0.065\text{ wt\%}$
-     - **15-min Kiln Hood Draft ARX (`draft_arx15`):** Holdout **$R^2 = 0.713$**, $\text{MAE} = 34.9\text{ Pa}$
+     - **15-min Clinker Free-Lime ARX (`fcao_arx15`):** Holdout **$R^2 = 0.800$** ($\text{MAE} = 0.065\text{ wt\%}$) vs. naive persistence **$R^2 = 0.792$** ($\text{MAE} = 0.044\text{ wt\%}$)
+     - **15-min Kiln Inlet Temp ARX (`inlet_arx15`):** Holdout **$R^2 = 0.429$** ($\text{MAE} = 9.23\text{ °C}$) vs. naive persistence **$R^2 = 0.361$** ($\text{MAE} = 6.41\text{ °C}$)
+     - **15-min Kiln Hood Draft ARX (`draft_arx15`):** Holdout **$R^2 = 0.713$** ($\text{MAE} = 34.9\text{ Pa}$) vs. naive persistence **$R^2 = 0.713$** ($\text{MAE} = 34.4\text{ Pa}$)
      - **Kiln Specific Power Soft-Sensor (`soft_unit_power_kwh_t`):** Holdout $\text{MAE} = 0.63\text{ kWh/t}$ (~2.4% relative error on `~25.7 kWh/t` steady draw)
    - **Modeling Transparency:**
      - `f_CaO` is an hourly AutoLab sample-and-hold measurement, so short-horizon persistence contributes significantly to 15-min $R^2 = 0.800$.

@@ -4,6 +4,7 @@
 - **Container**: `kilnpilot` (`docker-compose.yml`, image `python:3.13-slim`, `mem_limit: 256m`, `network_mode: host`, user `1000:1000`).
 - **GitHub Repository**: `https://github.com/martinmeyer489/kilnpilot` (public, `main`).
 - **Local Endpoint**: `http://127.0.0.1:8098` (`GET /api/healthz` verifies `real_scada_rows: 80882`, `paper_mill_rows: 18398`, `substation_15m_rows: 35040`, `german_cement_plants: 52`, `market_live`, `weather_live`, `efue_cems_live`).
+- **Frontend & Lineage Layer**: Interactive Three.js WebGL 3D digital twin (`web/dist/app.js`, ~780 KB bundled via `deploy/build_web.sh` with `three` + React 18) paired with plain-English stories and 8-source lineage in `kilnpilot/lineage.py`.
 - **Cloudflare Tunnel Ingress**: `kiln.martin-agent.win` → `http://127.0.0.1:8098` configured on tunnel `paperclip` (`66d8cba3-332d-42ae-869d-c50bdd5c40d0`, config version 15).
 - **Bundled Real Datasets (`data/`, ~7.1 MB total)**:
   - `data/cement_kiln_scada_2024.csv.gz` (5.7 MB, 80,882 × 20 real 1-min rotary kiln SCADA rows)
@@ -15,7 +16,7 @@
 
 ## Common Commands
 ```bash
-# Run real-data unit & integration tests (9 tests)
+# Run real-data unit & integration tests (14 tests)
 cd /home/martin/kilnpilot && python3 -m unittest discover -s tests -v
 
 # Rebuild React/TypeScript Control Room bundle into web/dist/

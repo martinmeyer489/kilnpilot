@@ -1,3 +1,8 @@
+import {
+  DataLineagePayload,
+  ModelValidationMetric,
+  OriginBadgeType,
+} from "./DataLineagePanel";
 import { MultiVerticalPayload } from "./MultiVerticalPanel";
 
 export interface Actuators {
@@ -179,10 +184,7 @@ export interface BootstrapPayload {
     kiln_scada_rows: number;
     kiln_clean_train_rows: number;
     kiln_time_range: string;
-    model_validation: Record<
-      string,
-      { train_rows: number; test_rows: number; test_mae: number; test_rmse: number; test_r2: number }
-    >;
+    model_validation: Record<string, ModelValidationMetric>;
     substation_15m: {
       dataset: string;
       row_count: number;
@@ -299,6 +301,20 @@ export interface BootstrapPayload {
   };
   recommendation: Recommendation;
   multi_vertical: MultiVerticalPayload;
+  story: {
+    status_level: "critical" | "warning" | "locked" | "healthy";
+    headline_simple: string;
+    what_is_happening: string;
+    why_it_matters: string;
+    what_ai_proposes: string;
+    action_pills: string[];
+    scenario_plain_labels: Record<string, { short_title: string; plain_sub: string }>;
+  };
+  data_lineage: DataLineagePayload;
+  metric_glossary: Record<
+    string,
+    { label_plain: string; plain_explanation: string; origin_badge: OriginBadgeType }
+  >;
   shift_logs: Array<{
     id?: number;
     timestamp: string;

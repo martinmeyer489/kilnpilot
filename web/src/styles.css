@@ -489,8 +489,143 @@ html, body {
   align-items: center;
 }
 
+/* Origin Provenance Badges */
+.origin-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.origin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.origin-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.origin-recorded {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.38);
+}
+
+.origin-live {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.38);
+}
+
+.origin-register {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+.origin-model {
+  background: rgba(168, 85, 247, 0.16);
+  color: #d8b4fe;
+  border-color: rgba(168, 85, 247, 0.42);
+}
+
+/* Plain-English Situation Hero Banner */
+.story-hero {
+  margin-top: 10px;
+  background: linear-gradient(135deg, #0f1827 0%, #0b111c 100%);
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--cyan);
+  border-radius: 10px;
+  padding: 13px 16px;
+  display: grid;
+  grid-template-columns: 1.7fr 1fr;
+  gap: 14px;
+  align-items: center;
+}
+
+.story-hero.story-critical {
+  border-left-color: var(--red);
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.09) 0%, #0b111c 70%);
+}
+
+.story-hero.story-locked {
+  border-left-color: #ef4444;
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.11) 0%, #0b111c 70%);
+}
+
+.story-hero.story-warning {
+  border-left-color: var(--amber);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.08) 0%, #0b111c 70%);
+}
+
+.story-hero.story-healthy {
+  border-left-color: var(--emerald);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, #0b111c 70%);
+}
+
+.story-headline {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0 0 6px;
+  color: #f8fafc;
+}
+
+.story-grid-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  font-size: 12.4px;
+  color: #cbd5e1;
+}
+
+.story-action-box {
+  background: #080d16;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+/* Visual-First Hero Split (3D Plant Left + AI Decision Panel Right) */
+.hero-split {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 12px;
+  align-items: start;
+}
+
+.unit-strip {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.unit-sensor-chip {
+  background: #080d16;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 9px;
+}
+
 @media (max-width: 1120px) {
-  .control-grid {
+  .control-grid,
+  .hero-split,
+  .story-hero {
     grid-template-columns: 1fr;
   }
   .kpi-ribbon {
@@ -505,10 +640,15 @@ html, body {
   .kpi-ribbon {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .scenario-bar {
+  .scenario-bar,
+  .story-grid-cols {
     grid-template-columns: 1fr;
   }
   .charts-row {
     grid-template-columns: 1fr;
+  }
+  .scene-3d-wrap {
+    height: 330px !important;
+    min-height: 310px !important;
   }
 }

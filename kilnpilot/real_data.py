@@ -110,7 +110,9 @@ def _fit_ridge(
     x_rows: list[list[float]],
     y_vals: list[float],
     l2_penalty: float = 25.0,
-) -> tuple[list[float], dict[str, float]]:
+    baseline_col_idx: int | None = None,
+    modeling_note: str = "",
+) -> tuple[list[float], dict[str, Any]]:
     """Fit standardized/intercept Ridge regression on train split (80%) and evaluate on 20% chronological holdout."""
     n_total = len(y_vals)
     split = int(n_total * 0.8)
@@ -136,12 +138,14 @@ def _fit_ridge(
 
     weights = _solve_linear_system(xtx, xty)
 
-    # Chronological out-of-sample evaluation on final 20%
+    # Chronological out-of-sample evaluation on final 20% + naive baseline comparison
     test_n = max(1, n_total - split)
     mean_y = sum(y_vals[split:]) / test_n
     abs_err = 0.0
     sq_err = 0.0
     ss_tot = 0.0
+    p_abs_err = 0.0
+    p_sq_err = 0.0
     for i in range(split, n_total):
         pred = sum(w * x for w, x in zip(weights, x_rows[i]))
         err = y_vals[i] - pred
@@ -149,16 +153,33 @@ def _fit_ridge(
         sq_err += err * err
         dy = y_vals[i] - mean_y
         ss_tot += dy * dy
+        if baseline_col_idx is not None:
+            p_err = y_vals[i] - x_rows[i][baseline_col_idx]
+            p_abs_err += abs(p_err)
+            p_sq_err += p_err * p_err
 
     mae = abs_err / test_n
     rmse = math.sqrt(sq_err / test_n)
     r2 = max(0.0, 1.0 - (sq_err / max(ss_tot, 1e-9)))
+    if baseline_col_idx is not None:
+        baseline_type = "persistence"
+        persistence_mae: float | None = round(p_abs_err / test_n, 4)
+        persistence_r2: float | None = round(max(0.0, 1.0 - (p_sq_err / max(ss_tot, 1e-9))), 4)
+    else:
+        baseline_type = "mean"
+        persistence_mae = None
+        persistence_r2 = None
+
     return weights, {
         "train_rows": split,
         "test_rows": test_n,
         "test_mae": round(mae, 4),
         "test_rmse": round(rmse, 4),
         "test_r2": round(r2, 4),
+        "baseline_type": baseline_type,
+        "persistence_mae": persistence_mae,
+        "persistence_r2": persistence_r2,
+        "modeling_note": modeling_note,
     }
 
 
@@ -279,12 +300,48 @@ class RealKilnHistorian:
             ss_y_coal.append(ucoal)
 
         self.clean_active_rows = clean_active_total
-        self.models["fcao_arx15"], self.model_metrics["fcao_arx15"] = _fit_ridge(arx_x_fcao, arx_y_fcao, l2_penalty=8.0)
-        self.models["inlet_arx15"], self.model_metrics["inlet_arx15"] = _fit_ridge(arx_x_inlet, arx_y_inlet, l2_penalty=12.0)
-        self.models["draft_arx15"], self.model_metrics["draft_arx15"] = _fit_ridge(arx_x_draft, arx_y_draft, l2_penalty=20.0)
-        self.models["soft_secondary_air_c"], self.model_metrics["soft_secondary_air_c"] = _fit_ridge(ss_x_sec_air, ss_y_sec_air, l2_penalty=15.0)
-        self.models["soft_unit_power_kwh_t"], self.model_metrics["soft_unit_power_kwh_t"] = _fit_ridge(ss_x_power, ss_y_power, l2_penalty=10.0)
-        self.models["soft_std_coal_kgce_t"], self.model_metrics["soft_std_coal_kgce_t"] = _fit_ridge(ss_x_coal, ss_y_coal, l2_penalty=10.0)
+        self.models["fcao_arx15"], self.model_metrics["fcao_arx15"] = _fit_ridge(
+            arx_x_fcao,
+            arx_y_fcao,
+            l2_penalty=8.0,
+            baseline_col_idx=1,
+            modeling_note="Hourly AutoLab sample-and-hold persistence drives much of 15m R²; What-If adds -0.22 * Δ(coal/feed) physical prior.",
+        )
+        self.models["inlet_arx15"], self.model_metrics["inlet_arx15"] = _fit_ridge(
+            arx_x_inlet,
+            arx_y_inlet,
+            l2_penalty=12.0,
+            baseline_col_idx=1,
+            modeling_note="15m ARX with +6.5 °C/(t/h coal) & -0.35 °C/(t/h feed) counterfactual priors.",
+        )
+        self.models["draft_arx15"], self.model_metrics["draft_arx15"] = _fit_ridge(
+            arx_x_draft,
+            arx_y_draft,
+            l2_penalty=20.0,
+            baseline_col_idx=1,
+            modeling_note="15m ARX with -14.5 Pa/A tail-fan suction prior to break closed-loop collinearity.",
+        )
+        self.models["soft_secondary_air_c"], self.model_metrics["soft_secondary_air_c"] = _fit_ridge(
+            ss_x_sec_air,
+            ss_y_sec_air,
+            l2_penalty=15.0,
+            baseline_col_idx=None,
+            modeling_note="Reconstructs Secondary Air Temp (°C) from tertiary air, kiln inlet, C4 cyclone avg, head fan & drive amps when TI401 freezes flat.",
+        )
+        self.models["soft_unit_power_kwh_t"], self.model_metrics["soft_unit_power_kwh_t"] = _fit_ridge(
+            ss_x_power,
+            ss_y_power,
+            l2_penalty=10.0,
+            baseline_col_idx=None,
+            modeling_note="Reconstructs Kiln Specific Power (kWh/t) from raw-meal feed, tail/head fan, hoist & main drive currents on 0.00 EMS meter dropouts.",
+        )
+        self.models["soft_std_coal_kgce_t"], self.model_metrics["soft_std_coal_kgce_t"] = _fit_ridge(
+            ss_x_coal,
+            ss_y_coal,
+            l2_penalty=10.0,
+            baseline_col_idx=None,
+            modeling_note="Reconstructs Specific Standard Coal (kgce/t) from calciner coal, feed ratio, secondary air & kiln inlet temps on 0.00 totalizer dropouts.",
+        )
 
     def get_row(self, row_idx: int) -> dict[str, Any]:
         idx = max(0, min(self.row_count - 1, int(row_idx)))
@@ -292,6 +349,22 @@ class RealKilnHistorian:
         for _, sid, _, _ in REAL_SCADA_COLUMNS:
             out[sid] = round(float(self.columns[sid][idx]), 3)
         return out
+
+    def get_raw_csv_excerpt(self, row_idx: int, count: int = 3) -> list[dict[str, Any]]:
+        """Return unmodified header->value dicts (Datetime + 20 raw CSV headers + row_idx) for trailing rows."""
+        idx = max(0, min(self.row_count - 1, int(row_idx)))
+        n = max(1, int(count))
+        start = max(0, idx - n + 1)
+        excerpt: list[dict[str, Any]] = []
+        for k in range(start, idx + 1):
+            entry: dict[str, Any] = {
+                "row_idx": k,
+                "Datetime": self.timestamps[k],
+            }
+            for _, sid, raw_col, _ in REAL_SCADA_COLUMNS:
+                entry[raw_col] = round(float(self.columns[sid][k]), 4)
+            excerpt.append(entry)
+        return excerpt
 
     def get_window_samples(self, row_idx: int, sid: str, length: int = 12) -> list[float]:
         idx = max(0, min(self.row_count - 1, int(row_idx)))
