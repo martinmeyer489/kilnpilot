@@ -1,4 +1,4 @@
-"""Plain-English Operator Storytelling, Metric Glossary, and Full 8-Source Data Lineage."""
+"""Plain-English Operator Storytelling, Metric Glossary, and Full 10-Source Data Lineage."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -9,6 +9,11 @@ from typing import Any
 from .multi_vertical import PAPER_MILL_GZ_PATH
 from .physics import PlantState
 from .real_data import OPEN_METEO_URL, REAL_SCADA_COLUMNS, RealKilnHistorian
+from .realtime_telemetry import (
+    ELEXON_BASE_URL,
+    ENERGINET_BASE_URL,
+    get_cached_live_snapshot,
+)
 
 
 _PAPER_MILL_RAW_CACHE: list[str] | None = None
@@ -117,19 +122,19 @@ METRIC_GLOSSARY: dict[str, dict[str, str]] = {
 SCENARIO_PLAIN_LABELS: dict[str, dict[str, str]] = {
     "real_fcao_excursion_43894": {
         "short_title": "1. Under-Baked Clinker Quality",
-        "plain_sub": "Unreacted lime hit 1.87% (above 1.85% EU spec) — needs more kiln heat.",
+        "plain_sub": "Unbaked lime hit 1.87% (over the 1.85% safety limit) — needs more burning heat.",
     },
     "real_frozen_sensor_2905": {
-        "short_title": "2. Frozen Temperature Sensor",
-        "plain_sub": "Cooler thermocouple stuck flat at 1,071.9 °C — AI locks fuel controls for safety.",
+        "short_title": "2. Stuck Thermometer Lockout",
+        "plain_sub": "Hot air thermometer stuck flat at 1,071.9 °C — AI locks fuel controls for safety.",
     },
     "real_draft_collapse_50989": {
-        "short_title": "3. Furnace Suction Collapse",
-        "plain_sub": "Negative draft dropped to -71.7 Pa — risk of hot dust blowing back out.",
+        "short_title": "3. Furnace Suction Drop",
+        "plain_sub": "Furnace suction dropped to -71.7 Pa — risk of hot dust and gas blowing back out.",
     },
     "real_peak_benchmark_13216": {
-        "short_title": "4. Peak Power Price Optimization",
-        "plain_sub": "Healthy kiln running during live German electricity price spike — trim fan waste.",
+        "short_title": "4. Peak Power Cost Saving",
+        "plain_sub": "Healthy kiln running during high German electricity prices — trim extra fan power.",
     },
 }
 
@@ -189,157 +194,157 @@ def build_plain_english_story(
 
     if status_level == "locked":
         frozen_names = [str(p.get("label") or p.get("ot_tag")) for p in packets if p.get("status") == "FROZEN"]
-        frozen_desc = ", ".join(frozen_names[:2]) if frozen_names else "critical continuous sensor"
+        frozen_desc = ", ".join(frozen_names[:2]) if frozen_names else "continuous plant sensor"
         dropout_note = (
-            f" At the same time, {dropout_count} energy meter(s) dropped to 0.00."
+            f" At the same time, {dropout_count} energy or fuel meter(s) dropped to 0.00."
             if dropout_count > 0
             else ""
         )
         soft_air = soft.get("secondary_air_temp_c", state.effective_secondary_air_c)
         soft_pwr = soft.get("kiln_unit_power_kwh_t", state.effective_unit_power_kwh_t)
-        headline_simple = "Safety Lockout: Frozen Sensor Detected — Fuel Controls Locked"
+        headline_simple = "Safety Lockout: Stuck Thermometer — Fuel Controls Locked"
         what_is_happening = (
-            f"At {state.scada_timestamp}, the kiln is actively processing {feed:.1f} t/h of raw meal, "
-            f"but {frozen_desc} stopped updating (cooler air reading stuck flat at "
-            f"{state.secondary_air_temp_c:.1f} °C with zero 8-minute movement).{dropout_note}"
+            f"At {state.scada_timestamp}, the kiln is feeding {feed:.1f} t/h of raw meal, "
+            f"but the {frozen_desc} thermometer stopped updating (stuck flat at "
+            f"{state.secondary_air_temp_c:.1f} °C with zero movement over 8 minutes).{dropout_note}"
         )
         why_it_matters = (
-            "Changing coal or raw meal feed while blind to real combustion air temperature can overheat "
-            "refractory bricks or spoil clinker quality. Backup soft-sensors estimate true air at "
-            f"{soft_air} °C and specific power at {soft_pwr} kWh/t."
+            "Changing coal or raw meal feed while blind to true hot air temperature can damage "
+            "kiln lining bricks or spoil cement strength. Backup estimators show true hot air is around "
+            f"{soft_air} °C and power use is {soft_pwr} kWh/t."
         )
         if not approved:
-            reasons = "; ".join(ver.get("blocked_reasons") or ["safety interlock triggered"])
+            reasons = "; ".join(ver.get("blocked_reasons") or ["safety rule triggered"])
             what_ai_proposes = (
-                f"Deterministic safety gate blocked the proposed write ({reasons}) and keeps current plant "
-                "setpoints locked until operators verify instrumentation."
+                f"Automatic safety rules blocked the change ({reasons}) and keep current plant "
+                "controls locked until technicians inspect the stuck thermometer."
             )
         else:
             what_ai_proposes = (
-                "Interlock IL-03-OT-HEALTH automatically freezes automated fuel and feed changes, holding "
-                "thermal loops steady until maintenance inspects the stuck thermocouple."
+                "Safety lockout automatically freezes coal and feed changes, holding "
+                "kiln heat steady until technicians inspect the stuck thermometer."
             )
         action_pills = (
-            ["Lock coal & feed writes", f"Soft-sensor air: {soft_air} °C", "Dispatch instrument check"]
+            ["Lock coal & feed controls", f"Estimated hot air: {soft_air} °C", "Send technician to sensor"]
             + change_pills[:1]
         )[:4]
 
     elif fcao > 1.85:
         proj_fcao = float(proj.get("free_lime_pct", fcao))
-        headline_simple = f"Quality Breach: Unreacted Lime at {fcao:.2f}% (Limit 1.85%)"
+        headline_simple = f"Quality Alert: Unbaked Lime at {fcao:.2f}% (Limit 1.85%)"
         what_is_happening = (
-            f"At {state.scada_timestamp}, the hourly XRF lab check recorded unreacted free lime (f-CaO) at "
-            f"{fcao:.2f}% while main kiln drive torque slipped to {state.kiln_drive_amps:.0f} A — meaning "
-            "the burning zone is slightly too cool for complete clinker sintering."
+            f"At {state.scada_timestamp}, the hourly lab check recorded unbaked lime at "
+            f"{fcao:.2f}% while main kiln motor amps slipped to {state.kiln_drive_amps:.0f} A — meaning "
+            "the burning zone is slightly too cool to finish baking the clinker."
         )
         why_it_matters = (
-            "Cement exceeding the 1.85% EN 197-1 free-lime limit can expand after pouring and crack concrete, "
-            "forcing expensive re-blending or rejected shipments."
+            "Cement with more than 1.85% unbaked lime can swell after pouring and crack concrete, "
+            "forcing costly re-blending or rejected customer shipments."
         )
         what_ai_proposes = (
-            f"KilnPilot proposes boosting heat per ton of clinker ({', '.join(change_pills) or 'adjusting thermal ratio'}), "
-            f"projected to bring unreacted lime down to {proj_fcao:.2f}% within 1 hour while passing all 7 safety checks."
+            f"KilnPilot proposes adding burning heat per ton of clinker ({', '.join(change_pills) or 'adjusting fuel balance'}), "
+            f"projected to bring unbaked lime down to {proj_fcao:.2f}% within 1 hour while passing all 7 safety rules."
         )
-        action_pills = (change_pills + [f"1h target f-CaO: {proj_fcao:.2f}%", "7/7 safety rules pass"])[:4]
+        action_pills = (change_pills + [f"1h target lime: {proj_fcao:.2f}%", "7/7 safety rules pass"])[:4]
 
     elif draft > -130.0:
         proj_draft = float(proj.get("kiln_hood_draft_pa", draft))
-        headline_simple = f"Draft Emergency: Furnace Suction Dropped to {draft:.1f} Pa"
+        headline_simple = f"Suction Alert: Furnace Suction Dropped to {draft:.1f} Pa"
         what_is_happening = (
-            f"At {state.scada_timestamp}, negative air suction inside the kiln inlet collapsed to {draft:.1f} Pa "
-            "(normal safe range is -445 to -195 Pa), leaving insufficient pull through the preheater tower."
+            f"At {state.scada_timestamp}, negative furnace suction inside the kiln inlet dropped to {draft:.1f} Pa "
+            "(safe operating range is -445 to -195 Pa), leaving too little pull through the preheater tower."
         )
         why_it_matters = (
-            "If furnace suction nears 0 Pa, scorching kiln dust and toxic carbon monoxide can puff backward out "
-            "of hood seals, creating an immediate safety hazard and unstable calciner flame."
+            "If furnace suction rises near 0 Pa, scorching dust and toxic carbon monoxide can puff backward out "
+            "of hood seals, creating an immediate safety hazard and an unstable flame."
         )
         what_ai_proposes = (
-            f"KilnPilot proposes immediate suction recovery ({', '.join(change_pills) or 'increasing tail ID fan pull'}), "
-            f"restoring projected 1-hour negative draft to {proj_draft:.1f} Pa safely below the -180 Pa target."
+            f"KilnPilot proposes restoring furnace suction right away ({', '.join(change_pills) or 'increasing main exhaust fan pull'}), "
+            f"bringing projected 1-hour suction back to {proj_draft:.1f} Pa safely below -180 Pa."
         )
-        action_pills = (change_pills + [f"1h target draft: {proj_draft:.0f} Pa", "Prevent hood blowback"])[:4]
+        action_pills = (change_pills + [f"1h target suction: {proj_draft:.0f} Pa", "Prevent hot blowback"])[:4]
 
     elif fcao > 1.55 or fault_count > 0:
         headline_simple = (
-            f"Advisory Alert: {'Meter Dropout' if fault_count > 0 else 'Rising Unreacted Lime'} Under Active Supervision"
+            f"Early Warning: {'Meter Dropout' if fault_count > 0 else 'Rising Unbaked Lime'} Under Watch"
         )
         what_is_happening = (
-            f"At {state.scada_timestamp}, feed is {feed:.1f} t/h with f-CaO at {fcao:.2f}% and draft at {draft:.1f} Pa"
-            + (f", while {fault_count} energy/lab register(s) reported 0.00 dropouts." if fault_count > 0 else ".")
+            f"At {state.scada_timestamp}, meal feed is {feed:.1f} t/h with unbaked lime at {fcao:.2f}% and furnace suction at {draft:.1f} Pa"
+            + (f", while {fault_count} energy or lab reading(s) dropped to 0.00." if fault_count > 0 else ".")
         )
         why_it_matters = (
-            "Catching mild quality drift or meter dropouts early keeps clinker within EN 197-1 spec without "
-            "emergency fuel swings."
+            "Catching mild quality drift or meter dropouts early keeps cement strength on target without "
+            "sudden fuel swings."
         )
         what_ai_proposes = (
-            f"KilnPilot proposes {(', '.join(change_pills) if change_pills else 'holding current setpoints')} "
-            f"using soft-sensor cross-checks, keeping 1h projected f-CaO at {float(proj.get('free_lime_pct', fcao)):.2f}%."
+            f"KilnPilot proposes {(', '.join(change_pills) if change_pills else 'holding current plant controls')} "
+            f"using backup estimators, keeping 1-hour unbaked lime at {float(proj.get('free_lime_pct', fcao)):.2f}%."
         )
-        action_pills = (change_pills + [f"f-CaO: {fcao:.2f}%", "Soft-sensors active" if fault_count > 0 else "7/7 rules pass"])[:4]
+        action_pills = (change_pills + [f"Unbaked lime: {fcao:.2f}%", "Backup estimators active" if fault_count > 0 else "7/7 safety rules pass"])[:4]
 
     elif feed < 280.0:
         headline_simple = f"Kiln Standby / Low Feed ({feed:.1f} t/h)"
         what_is_happening = (
-            f"At {state.scada_timestamp}, raw meal feed is {feed:.1f} t/h (below the 280 t/h active-production "
-            "threshold), indicating a historical kiln startup, cooldown, or maintenance stop."
+            f"At {state.scada_timestamp}, raw meal feed is {feed:.1f} t/h (below the 280 t/h active production "
+            "threshold), indicating a kiln startup, cooldown, or maintenance stop."
         )
         why_it_matters = (
-            "Automated burning-zone optimization and waste-heat ORC power recovery only engage once steady "
+            "Automated burning optimization and waste-heat power recovery only engage once steady "
             "clinker production resumes."
         )
-        what_ai_proposes = "Hold current DCS setpoints in standby monitor mode while keeping safety interlocks armed."
-        action_pills = ["Standby mode (<280 t/h)", "Safety interlocks armed"]
+        what_ai_proposes = "Hold current plant controls in standby monitor mode while keeping all 7 safety rules armed."
+        action_pills = ["Standby mode (<280 t/h)", "7/7 safety rules armed"]
 
     elif epex >= 150.0:
         headline_simple = f"Healthy Kiln During Power Spike ({epex:.0f} €/MWh)"
         what_is_happening = (
             f"At {state.scada_timestamp}, the kiln is running smoothly at {feed:.1f} t/h with solid clinker quality "
-            f"(f-CaO {fcao:.2f}%) and strong suction ({draft:.0f} Pa), while live German electricity prices jumped to "
+            f"(unbaked lime {fcao:.2f}%) and strong furnace suction ({draft:.0f} Pa), while live German electricity prices jumped to "
             f"{epex:.1f} €/MWh."
         )
         why_it_matters = (
-            f"High wholesale power prices ({epex:.1f} €/MWh) and grid carbon ({state.grid_carbon_g_kwh:.0f} g/kWh) "
-            f"make wasted fan current expensive, even with {state.orc_waste_heat_mw:.2f} MW of on-site waste-heat ORC generation."
+            f"High electricity prices ({epex:.1f} €/MWh) and grid carbon ({state.grid_carbon_g_kwh:.0f} g/kWh) "
+            f"make wasted fan power expensive, even with {state.orc_waste_heat_mw:.2f} MW of on-site waste-heat power."
         )
         if change_pills:
             what_ai_proposes = (
-                f"KilnPilot proposes trimming excess fan/fuel draw ({', '.join(change_pills)}), saving about "
-                f"€{savings:.0f}/h while keeping 1h f-CaO at {float(proj.get('free_lime_pct', fcao)):.2f}% and draft safe."
+                f"KilnPilot proposes trimming extra fan and fuel use ({', '.join(change_pills)}), saving about "
+                f"€{savings:.0f}/h while keeping 1-hour unbaked lime at {float(proj.get('free_lime_pct', fcao)):.2f}% and suction safe."
             )
-            action_pills = (change_pills + [f"Save €{savings:.0f}/h", f"{state.orc_waste_heat_mw:.2f} MW ORC offset"])[:4]
+            action_pills = (change_pills + [f"Save €{savings:.0f}/h", f"{state.orc_waste_heat_mw:.2f} MW waste-heat offset"])[:4]
         else:
             what_ai_proposes = (
-                f"KilnPilot evaluated peak fan-trim options on the empirical ARX model and recommends holding current "
-                f"high-efficiency setpoints ({state.net_grid_power_mw:.2f} MW net grid draw after {state.orc_waste_heat_mw:.2f} MW ORC) "
-                "to protect clinker quality margin."
+                f"KilnPilot checked fan-trim options on its prediction model and recommends holding current "
+                f"efficient controls ({state.net_grid_power_mw:.2f} MW net grid draw after {state.orc_waste_heat_mw:.2f} MW waste-heat power) "
+                "to protect quality margin."
             )
             action_pills = [
-                "Hold optimal setpoints",
-                f"{state.orc_waste_heat_mw:.2f} MW ORC offset",
+                "Hold efficient controls",
+                f"{state.orc_waste_heat_mw:.2f} MW waste-heat offset",
                 f"Net draw: {state.net_grid_power_mw:.2f} MW",
             ]
 
     else:
         headline_simple = "Healthy Steady Operation — All 20 Sensors Normal"
         what_is_happening = (
-            f"At {state.scada_timestamp}, the kiln is running normally at {feed:.1f} t/h with f-CaO at {fcao:.2f}% "
+            f"At {state.scada_timestamp}, the kiln is running normally at {feed:.1f} t/h with unbaked lime at {fcao:.2f}% "
             f"and furnace suction at {draft:.1f} Pa under {epex:.1f} €/MWh electricity pricing."
         )
         why_it_matters = (
-            "Steady operation avoids refractory wear, meets EN 197-1 cement strength standards, and maximizes "
-            "heat recovery from the 1.20 MW waste-heat ORC turbines."
+            "Steady operation avoids lining brick wear, keeps cement curing strong, and maximizes "
+            "power recovery from the 1.20 MW waste-heat turbines."
         )
         if change_pills:
             what_ai_proposes = (
                 f"KilnPilot recommends minor efficiency adjustments ({', '.join(change_pills)}), saving "
-                f"€{savings:.0f}/h within all 7 safety interlocks."
+                f"€{savings:.0f}/h while passing all 7 safety rules."
             )
-            action_pills = (change_pills + [f"Save €{savings:.0f}/h", "20/20 sensors healthy"])[:4]
+            action_pills = (change_pills + [f"Save €{savings:.0f}/h", "20/20 sensors normal"])[:4]
         else:
-            what_ai_proposes = "Continue holding current DCS setpoints; all 7 safety and environmental interlocks pass."
+            what_ai_proposes = "Continue holding current plant controls; all 7 safety and environmental rules pass."
             action_pills = [
-                "Hold steady setpoints",
-                f"f-CaO {fcao:.2f}% (in spec)",
+                "Hold steady controls",
+                f"Unbaked lime {fcao:.2f}% (in spec)",
                 f"Net draw: {state.net_grid_power_mw:.2f} MW",
             ]
 
@@ -382,6 +387,169 @@ def _format_fetched_at(val: Any) -> str:
     return str(val) if val else "live"
 
 
+def _build_uk_elexon_lineage_source(cached_snap: dict[str, Any] | None) -> dict[str, Any]:
+    uk = (cached_snap or {}).get("uk_elexon") or {}
+    if uk.get("live"):
+        freq = uk.get("frequency") or {}
+        mix = uk.get("generation_mix") or {}
+        dispatch = uk.get("plant_dispatch") or []
+        status_text = (
+            f"LIVE · {freq.get('latest_hz', 0.0):.3f} Hz ({freq.get('status', 'normal')}) · "
+            f"{len(dispatch)} unit dispatches"
+        )
+        raw_sample = [
+            json.dumps(
+                {
+                    "frequency_hz": freq.get("latest_hz"),
+                    "latest_time": freq.get("latest_time"),
+                    "status": freq.get("status"),
+                },
+                ensure_ascii=False,
+            ),
+            json.dumps(
+                {
+                    "fuelinst_total_mw": mix.get("total_mw"),
+                    "top_fuel": (mix.get("items") or [{}])[0],
+                },
+                ensure_ascii=False,
+            ),
+        ]
+        if dispatch:
+            raw_sample.append(json.dumps(dispatch[0], ensure_ascii=False))
+    else:
+        status_text = "Standby · Polls 15s UK frequency, 5m FUELINST & 1m BOALF on live request"
+        raw_sample = [
+            json.dumps(
+                {
+                    "endpoint": f"{ELEXON_BASE_URL}/system/frequency",
+                    "cadence_sec": 15,
+                    "fields": ["measurementTime", "frequency"],
+                },
+                ensure_ascii=False,
+            ),
+            json.dumps(
+                {
+                    "endpoint": f"{ELEXON_BASE_URL}/datasets/BOALF/stream",
+                    "cadence_sec": 20,
+                    "joined_reference": "reference/bmunits/all (3,100+ BM units)",
+                },
+                ensure_ascii=False,
+            ),
+            json.dumps(
+                {
+                    "endpoint": f"{ELEXON_BASE_URL}/datasets/FUELINST/stream",
+                    "cadence_sec": 120,
+                    "fields": ["startTime", "fuelType", "generation"],
+                },
+                ensure_ascii=False,
+            ),
+        ]
+    return {
+        "id": "uk_elexon_bmrs",
+        "name": "UK Elexon Insights — Live Grid Frequency & Individual Plant Dispatch",
+        "origin_badge": "LIVE_API",
+        "geography": "Great Britain (National Grid Balancing Mechanism Units)",
+        "time_coverage": "Live rolling stream (15-sec frequency, 1-min plant dispatch, 5-min mix)",
+        "volume": "3,100+ registered power plants, CHP & battery units",
+        "license": "Elexon Open Data / CC BY 4.0",
+        "url": ELEXON_BASE_URL,
+        "powers_in_ui": [
+            "Live Grid Ticker UK frequency (Hz) badge",
+            "Live Multi-Grid Telemetry drawer — GB frequency chart, fuel mix & BOALF unit dispatch",
+        ],
+        "how_it_is_used": (
+            "Polls Great Britain BMRS system frequency every 15s, FUELINST generation mix every 120s, "
+            "and BOALF individual Balancing Mechanism plant/battery dispatches every 20s joined against "
+            "the 3,100+ registered BM unit catalog."
+        ),
+        "status_text": status_text,
+        "raw_sample": raw_sample[:4],
+    }
+
+
+def _build_dk_energinet_lineage_source(cached_snap: dict[str, Any] | None) -> dict[str, Any]:
+    dk = (cached_snap or {}).get("dk_energinet") or {}
+    if dk.get("live"):
+        status_text = (
+            f"LIVE · {dk.get('total_generation_mw', 0.0):.1f} MW gen · "
+            f"{dk.get('co2_g_kwh', 0.0):.1f} gCO₂/kWh · DE export {dk.get('flow_to_germany_mw', 0.0):.1f} MW"
+        )
+        raw_sample = [
+            json.dumps(
+                {
+                    "Minutes1UTC": dk.get("latest_time"),
+                    "central_plants_mw": dk.get("central_plants_mw"),
+                    "local_chp_mw": dk.get("local_chp_mw"),
+                    "total_generation_mw": dk.get("total_generation_mw"),
+                },
+                ensure_ascii=False,
+            ),
+            json.dumps(
+                {
+                    "offshore_wind_mw": dk.get("offshore_wind_mw"),
+                    "onshore_wind_mw": dk.get("onshore_wind_mw"),
+                    "solar_mw": dk.get("solar_mw"),
+                    "co2_g_kwh": dk.get("co2_g_kwh"),
+                },
+                ensure_ascii=False,
+            ),
+            json.dumps(
+                {
+                    "flow_to_germany_mw": dk.get("flow_to_germany_mw"),
+                    "afrr_mw": dk.get("afrr_mw"),
+                },
+                ensure_ascii=False,
+            ),
+        ]
+    else:
+        status_text = "Standby · Polls 1-min Energinet SCADA on live request"
+        raw_sample = [
+            json.dumps(
+                {
+                    "dataset": "PowerSystemRightNow",
+                    "cadence_sec": 60,
+                    "channels": ["ProductionGe100MW", "ProductionLt100MW", "CO2Emission"],
+                },
+                ensure_ascii=False,
+            ),
+            json.dumps(
+                {
+                    "renewables_and_flows": [
+                        "OffshoreWindPower",
+                        "OnshoreWindPower",
+                        "SolarPower",
+                        "Exchange_DK1_DE",
+                        "Exchange_DK2_DE",
+                        "aFRR_ActivatedDK1",
+                        "aFRR_ActivatedDK2",
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+        ]
+    return {
+        "id": "dk_energinet_scada",
+        "name": "Denmark Energinet — 1-Minute Live Power System SCADA",
+        "origin_badge": "LIVE_API",
+        "geography": "Denmark DK1/DK2 & German Cross-Border Interconnectors",
+        "time_coverage": "Live 1-minute SCADA updates (PowerSystemRightNow)",
+        "volume": "9 real-time telemetry channels (central plants, local CHP, wind, solar, CO₂, DE export)",
+        "license": "Energinet Open Data (Energi Data Service)",
+        "url": ENERGINET_BASE_URL,
+        "powers_in_ui": [
+            "Live Grid Ticker Denmark plants & CO₂ badge",
+            "Live Multi-Grid Telemetry drawer — 20-min Energinet SCADA chart, DE export & aFRR reserve",
+        ],
+        "how_it_is_used": (
+            "Streams 1-minute Energinet PowerSystemRightNow SCADA telemetry for central power stations "
+            "(>=100 MW), local CHP (<100 MW), offshore/onshore wind, solar, CO₂ intensity, aFRR reserve "
+            "activation, and DK1/DK2 cross-border exports to Germany."
+        ),
+        "status_text": status_text,
+        "raw_sample": raw_sample[:4],
+    }
+
+
 def build_data_lineage(
     state: PlantState,
     historian: RealKilnHistorian,
@@ -390,7 +558,7 @@ def build_data_lineage(
     german_plants: dict[str, Any],
     substation_15m: dict[str, Any],
 ) -> dict[str, Any]:
-    """Assemble transparent 8-source real-data provenance with live raw samples."""
+    """Assemble transparent 10-source real-data provenance with live raw samples."""
     # 1. Cement Kiln 1-min SCADA raw CSV excerpt at current cursor
     kiln_excerpt = historian.get_raw_csv_excerpt(state.scada_row_idx, count=3)
     kiln_keys = ["row_idx", "Datetime"] + [cn for _, _, cn, _ in REAL_SCADA_COLUMNS]
@@ -530,7 +698,9 @@ def build_data_lineage(
             ],
             "how_it_is_used": (
                 "Hydrates every PlantState directly from the selected 1-minute CSV row and trains the pure-Python "
-                "Ridge ARX 15-min and soft-sensor models on active production rows."
+                "Ridge ARX 15-min and soft-sensor models on active production rows. Original CSV column headers are "
+                "in Chinese (recorded at a Hebei plant) and mapped cleanly to English sensor names and ISA-95 tags "
+                "across the UI."
             ),
             "status_text": f"Loaded · Row #{state.scada_row_idx:,} ({state.scada_timestamp})",
             "raw_sample": kiln_raw_sample,
@@ -700,6 +870,8 @@ def build_data_lineage(
             ),
             "raw_sample": weather_raw_sample,
         },
+        _build_uk_elexon_lineage_source(get_cached_live_snapshot()),
+        _build_dk_energinet_lineage_source(get_cached_live_snapshot()),
     ]
 
     return {

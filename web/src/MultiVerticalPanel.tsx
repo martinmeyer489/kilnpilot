@@ -59,8 +59,8 @@ function riskPillClass(riskPct: number): string {
 }
 
 function verticalBadgeLabel(id: string): string {
-  if (id === "pulp_paper_mill") return "PULP & PAPER · SHEET-BREAK SCADA";
-  if (id === "steel_substation_15m") return "HEAVY INDUSTRY · 110 kV SUBSTATION";
+  if (id === "pulp_paper_mill") return "PAPER MILL · SHEET-BREAK LOG";
+  if (id === "steel_substation_15m") return "STEEL PLANT · 110 kV POWER METER";
   return id.toUpperCase();
 }
 
@@ -134,14 +134,14 @@ const Trend20TicksChart: React.FC<TrendChartProps> = ({ ticks, verticalName }) =
         }}
       >
         <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
-          20-TICK REAL TELEMETRY WINDOW ({verticalName})
+          20-READING TREND ({verticalName})
         </span>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span className="mono" style={{ fontSize: 10.5, color: "#7dd3fc" }}>
-            ─── Primary Signal
+            ─── Main Signal
           </span>
           <span className="mono" style={{ fontSize: 10.5, color: "#f87171" }}>
-            ● Break / Event Flag ({breakTicks.length})
+            ● Event Flag ({breakTicks.length})
           </span>
         </div>
       </div>
@@ -312,17 +312,17 @@ export const MultiVerticalPanel: React.FC<MultiVerticalPanelProps> = ({ data, pa
       <div className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">Agentic Factory OS — Cross-Vertical Portability</h2>
+            <h2 className="card-title">Same AI + safety pattern on two other real factories</h2>
             <div className="card-subtitle">
-              Same semantic tag mapper, statistical anomaly detector, and safety-gated action engine
-              across Pulp &amp; Paper SCADA, Heavy-Industry 110 kV Substation SCADA, and the 80,882-row
-              Rotary Cement Kiln.
+              Paper Mill: spots warning signs in machine sensors 8–16 minutes before a paper sheet
+              tears. Steel Substation: tracks 15-minute factory power draw and power factor against
+              electricity price spikes.
             </div>
           </div>
-          <span className="pill pill-amber">AWAITING TELEMETRY PAYLOAD</span>
+          <span className="pill pill-amber">LOADING DATA</span>
         </div>
         <div className="mono" style={{ fontSize: 12, color: "var(--muted)" }}>
-          No cross-vertical SCADA datasets loaded.
+          No cross-vertical datasets loaded yet.
         </div>
       </div>
     );
@@ -341,8 +341,20 @@ export const MultiVerticalPanel: React.FC<MultiVerticalPanelProps> = ({ data, pa
   };
 
   return (
-    <div style={{ display: "grid", gap: 12 }}>
-      <div className="card">
+    <div style={{ display: "grid", gap: 12, minWidth: 0 }}>
+      <div className="card" style={{ marginTop: 0, minWidth: 0 }}>
+        <h2 className="card-title" style={{ fontSize: 15 }}>
+          Same AI + safety pattern on two other real factories
+        </h2>
+        <p style={{ margin: "6px 0 0", fontSize: 13, lineHeight: 1.55, color: "#cbd5e1" }}>
+          <strong style={{ color: "var(--text)" }}>Paper Mill:</strong> spots warning signs in
+          machine sensors 8–16 minutes before a paper sheet tears.{" "}
+          <strong style={{ color: "var(--text)" }}>Steel Substation:</strong> tracks 15-minute
+          factory power draw and power factor against electricity price spikes.
+        </p>
+      </div>
+
+      <div className="card" style={{ marginTop: 0, minWidth: 0 }}>
         <div className="card-header">
           <div style={{ maxWidth: 880 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -388,24 +400,9 @@ export const MultiVerticalPanel: React.FC<MultiVerticalPanelProps> = ({ data, pa
                   strokeLinecap="round"
                 />
               </svg>
-              <h2 className="card-title">
-                Juna AI Agentic Factory OS — Cross-Vertical Portability
-              </h2>
-              <span className="pill pill-cyan">SAME SEMANTIC TAG MAPPER</span>
-              <span className="pill pill-emerald">SAME ANOMALY DETECTOR &amp; SAFETY GATE</span>
-            </div>
-            <div className="card-subtitle" style={{ marginTop: 5 }}>
-              Identical statistical anomaly engine, ISA-95 semantic tag mapper, and safety-gated
-              action policy running zero-rewrite on real{" "}
-              <strong style={{ color: "var(--text)" }}>
-                Pulp &amp; Paper Machine Sheet-Break SCADA
-              </strong>{" "}
-              and real{" "}
-              <strong style={{ color: "var(--text)" }}>
-                Heavy-Industry 110 kV Substation 15-Min Smart-Meter SCADA
-              </strong>{" "}
-              alongside the{" "}
-              <strong style={{ color: "var(--text)" }}>80,882-row Rotary Cement Kiln</strong>.
+              <h2 className="card-title">Choose a Real Factory Dataset</h2>
+              <span className="pill pill-cyan">SAME SENSOR MAPPER</span>
+              <span className="pill pill-emerald">SAME SAFETY CHECK</span>
             </div>
           </div>
 
@@ -431,15 +428,6 @@ export const MultiVerticalPanel: React.FC<MultiVerticalPanelProps> = ({ data, pa
                       : undefined
                   }
                 >
-                  <span
-                    className="mono"
-                    style={{
-                      fontSize: 10.5,
-                      color: isActive ? "#38bdf8" : "var(--muted)",
-                    }}
-                  >
-                    {vertical.id}
-                  </span>
                   <span>{vertical.name}</span>
                 </button>
               );
@@ -484,7 +472,7 @@ export const MultiVerticalPanel: React.FC<MultiVerticalPanelProps> = ({ data, pa
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))",
               gap: 8,
             }}
           >
@@ -511,12 +499,12 @@ export const MultiVerticalPanel: React.FC<MultiVerticalPanelProps> = ({ data, pa
           </div>
         </div>
       ) : (
-        <div className="card">
+        <div className="card" style={{ marginTop: 0, minWidth: 0 }}>
           <div className="card-header">
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <h3 className="card-title">
-                  Episode Replay · Row #{activeEpisode.row_idx.toLocaleString()}
+                  Recorded Incident · Row #{activeEpisode.row_idx.toLocaleString()}
                 </h3>
                 <span className="pill pill-cyan">{activeEpisode.timestamp}</span>
                 <span
@@ -531,7 +519,7 @@ export const MultiVerticalPanel: React.FC<MultiVerticalPanelProps> = ({ data, pa
                 </span>
               </div>
               <div className="card-subtitle" style={{ marginTop: 3 }}>
-                Real multi-tag drift snapshot and 20-tick pre-event trajectory from{" "}
+                Sensor drift and 20 readings leading up to the event in{" "}
                 {activeVertical.dataset_title}.
               </div>
             </div>
@@ -616,14 +604,14 @@ export const MultiVerticalPanel: React.FC<MultiVerticalPanelProps> = ({ data, pa
                     marginBottom: 3,
                   }}
                 >
-                  SAFETY-GATED AGENT ACTION
+                  SAFETY-CHECKED AI RECOMMENDATION
                 </div>
                 <div style={{ fontSize: 13, fontWeight: 600, color: "#ecfdf5", lineHeight: 1.4 }}>
-                  {activeEpisode.agent_action || "Hold baseline setpoints; monitor drift envelope."}
+                  {activeEpisode.agent_action || "Hold baseline settings; monitor sensor drift."}
                 </div>
               </div>
             </div>
-            <span className="pill pill-emerald">INTERLOCK GATED</span>
+            <span className="pill pill-emerald">SAFETY CHECKED</span>
           </div>
 
           <div className="control-grid" style={{ marginTop: 0 }}>
@@ -642,27 +630,27 @@ export const MultiVerticalPanel: React.FC<MultiVerticalPanelProps> = ({ data, pa
                 }}
               >
                 <span className="mono" style={{ fontSize: 11, color: "var(--muted)" }}>
-                  TOP DRIFTING SENSORS (Z-SCORE ANOMALY RANK)
+                  TOP DRIFTING SENSORS
                 </span>
                 <span className="pill pill-cyan">
-                  {activeEpisode.top_drifting_sensors?.length ?? 0} TAGS
+                  {activeEpisode.top_drifting_sensors?.length ?? 0} SENSORS
                 </span>
               </div>
 
               {!activeEpisode.top_drifting_sensors ||
               activeEpisode.top_drifting_sensors.length === 0 ? (
                 <div className="mono" style={{ fontSize: 12, color: "var(--muted)", padding: 8 }}>
-                  No drifting sensors reported for this episode.
+                  No drifting sensors reported for this incident.
                 </div>
               ) : (
                 <div style={{ overflowX: "auto" }}>
                   <table className="data-table">
                     <thead>
                       <tr>
-                        <th>Tag</th>
-                        <th>Real Reading</th>
-                        <th>Normal Baseline</th>
-                        <th>Z-Score</th>
+                        <th>Sensor</th>
+                        <th>Reading</th>
+                        <th>Normal avg</th>
+                        <th>Drift (σ)</th>
                       </tr>
                     </thead>
                     <tbody>

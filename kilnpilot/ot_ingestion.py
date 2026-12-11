@@ -37,7 +37,7 @@ def build_ot_snapshot(state: PlantState, historian: RealKilnHistorian | None = N
 
         status = "GOOD"
         opc_quality = "0x00C0 (Good)"
-        diagnostic = f"Real 1-min SCADA tag `{spec.raw_column}` healthy."
+        diagnostic = f"Real 1-min SCADA tag `{spec.label}` ({spec.ot_tag}) healthy."
         soft_val: float | None = None
 
         if active_kiln and raw_value == 0.0 and sid in ("free_lime_pct", "kiln_unit_power_kwh_t", "std_coal_kgce_t"):
@@ -45,7 +45,7 @@ def build_ot_snapshot(state: PlantState, historian: RealKilnHistorian | None = N
             opc_quality = "0x8014 (Bad_CommunicationDropout 0.00)"
             soft_val = soft_preds.get(sid)
             diagnostic = (
-                f"Real historian 0.00 dropout on `{spec.raw_column}` during {state.actuators.kiln_feed_tph:.1f} t/h run"
+                f"Real historian 0.00 dropout on `{spec.label}` ({spec.ot_tag}) during {state.actuators.kiln_feed_tph:.1f} t/h run"
                 + (f"; Ridge soft-sensor reconstructs {soft_val} {spec.eng_unit}." if soft_val is not None else ".")
             )
         elif active_kiln and not spec.is_sampled_hold and sigma_8 < 1e-5:
@@ -53,7 +53,7 @@ def build_ot_snapshot(state: PlantState, historian: RealKilnHistorian | None = N
             opc_quality = "0x0044 (Uncertain_LastUsableValue σ=0)"
             soft_val = soft_preds.get(sid)
             diagnostic = (
-                f"Real frozen sensor in SCADA archive: `{spec.raw_column}` flat at {raw_value} {spec.eng_unit} "
+                f"Real frozen sensor in SCADA archive: `{spec.label}` ({spec.ot_tag}) flat at {raw_value} {spec.eng_unit} "
                 f"(8-min σ=0.0000 while kiln feed={state.actuators.kiln_feed_tph:.1f} t/h)"
                 + (f"; soft-sensor estimate = {soft_val} {spec.eng_unit}." if soft_val is not None else ".")
             )

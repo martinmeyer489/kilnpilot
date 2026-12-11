@@ -52,7 +52,7 @@ export const SynopticFlow: React.FC<Props> = ({ state, proposed, otPackets }) =>
           <text x="10" y="77" fill="#94a3b8" fontSize="9.3" fontFamily="monospace">Hoist: {state.feed_hoist_amps.toFixed(1)} A · IM: {state.alumina_iron_ratio.toFixed(2)}</text>
 
           <rect x="8" y="92" width="146" height="34" rx="4" fill="#09101d" stroke={Math.abs(proposed.kiln_feed_tph - state.actuators.kiln_feed_tph) > 0.1 ? "#38bdf8" : "#1e293b"} />
-          <text x="12" y="105" fill="#94a3b8" fontSize="8.5" fontFamily="monospace">KLN_FEED_FIC101 (喂料量反馈)</text>
+          <text x="12" y="105" fill="#94a3b8" fontSize="8.2" fontFamily="monospace">KLN_FEED_FIC101 · Raw Feed</text>
           <text x="12" y="119" fill="#7dd3fc" fontSize="9.5" fontWeight="700" fontFamily="monospace">
             {fmtDelta(state.actuators.kiln_feed_tph, proposed.kiln_feed_tph, "t/h")}
           </text>
@@ -76,13 +76,13 @@ export const SynopticFlow: React.FC<Props> = ({ state, proposed, otPackets }) =>
           </text>
 
           <rect x="8" y="80" width="156" height="34" rx="4" fill="#09101d" stroke={Math.abs(proposed.calciner_coal_tph - state.actuators.calciner_coal_tph) > 0.05 ? "#38bdf8" : "#1e293b"} />
-          <text x="12" y="93" fill="#94a3b8" fontSize="8.5" fontFamily="monospace">CALC_COAL_FIC102 (分解炉煤反馈)</text>
+          <text x="12" y="93" fill="#94a3b8" fontSize="8.2" fontFamily="monospace">CALC_COAL_FIC102 · Coal Feed</text>
           <text x="12" y="107" fill="#fdba74" fontSize="9.5" fontWeight="700" fontFamily="monospace">
             {fmtDelta(state.actuators.calciner_coal_tph, proposed.calciner_coal_tph, "t/h")}
           </text>
 
           <rect x="8" y="122" width="156" height="34" rx="4" fill="#09101d" stroke={Math.abs(proposed.tail_fan_amps - state.actuators.tail_fan_amps) > 0.05 ? "#38bdf8" : "#1e293b"} />
-          <text x="12" y="135" fill="#94a3b8" fontSize="8.5" fontFamily="monospace">TAIL_IDFAN_IIC103 (尾排风机电流)</text>
+          <text x="12" y="135" fill="#94a3b8" fontSize="7.9" fontFamily="monospace">TAIL_IDFAN_IIC103 · Exhaust Fan</text>
           <text x="12" y="149" fill="#7dd3fc" fontSize="9.5" fontWeight="700" fontFamily="monospace">
             {fmtDelta(state.actuators.tail_fan_amps, proposed.tail_fan_amps, "A")}
           </text>
@@ -131,7 +131,7 @@ export const SynopticFlow: React.FC<Props> = ({ state, proposed, otPackets }) =>
           </text>
 
           <rect x="7" y="76" width="126" height="34" rx="4" fill="#09101d" stroke={Math.abs(proposed.head_fan_amps - state.actuators.head_fan_amps) > 0.05 ? "#38bdf8" : "#1e293b"} />
-          <text x="11" y="89" fill="#94a3b8" fontSize="8.3" fontFamily="monospace">HEAD_FAN_IIC104 (窑头风机)</text>
+          <text x="11" y="89" fill="#94a3b8" fontSize="7.5" fontFamily="monospace">HEAD_FAN_IIC104 · Head Fan</text>
           <text x="11" y="103" fill="#cbd5e1" fontSize="9.3" fontFamily="monospace">
             {fmtDelta(state.actuators.head_fan_amps, proposed.head_fan_amps, "A")}
           </text>

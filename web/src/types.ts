@@ -4,6 +4,9 @@ import {
   OriginBadgeType,
 } from "./DataLineagePanel";
 import { MultiVerticalPayload } from "./MultiVerticalPanel";
+import type { LiveTicker } from "./LiveTelemetryPanel";
+
+export type { LiveTicker };
 
 export interface Actuators {
   kiln_feed_tph: number;
@@ -331,4 +334,5 @@ export interface BootstrapPayload {
     summary: string;
   }>;
   llm_configured: boolean;
+  live_ticker?: LiveTicker | null;
 }

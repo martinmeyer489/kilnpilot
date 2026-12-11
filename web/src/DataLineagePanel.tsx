@@ -601,7 +601,27 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
   const [expandedSamples, setExpandedSamples] = useState<Record<string, boolean>>({});
 
   const sources = dataLineage?.sources ?? [];
-  const pillars = dataLineage?.why_combined?.pillars ?? [];
+
+  const lineagePillars: Array<{ badge: OriginBadgeType; title: string; summary: string }> = [
+    {
+      badge: "LIVE_API",
+      title: "Live APIs (UK, Denmark & Germany)",
+      summary:
+        "Updating right now from UK National Grid ESO, Denmark Energinet, and Germany (EPEX Spot power prices, Open-Meteo weather, and the eFÜ stack portal).",
+    },
+    {
+      badge: "RECORDED_SCADA",
+      title: "Recorded Factory Logs",
+      summary:
+        "Real historical industrial CSVs: 80,882 1-min cement kiln rows, 18,398 2-min paper-mill rows, and 35,040 15-min steel substation meter rows.",
+    },
+    {
+      badge: "OFFICIAL_REGISTER",
+      title: "Official Registers (MaStR & 17. BImSchV)",
+      summary:
+        "German Bundesnetzagentur MaStR asset register (CEMEX Rüdersdorf 1.20 MW waste-heat ORC), 52 German cement plants, and statutory 17. BImSchV emission caps.",
+    },
+  ];
 
   const counts = useMemo(() => {
     const summary: Record<OriginBadgeType, number> = {
@@ -662,8 +682,7 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
             <div style={{ maxWidth: 920 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <h2 className="card-title" style={{ fontSize: 15 }}>
-                  {dataLineage.why_combined?.headline ||
-                    "Why Real Kiln SCADA, German Statutory Registers & Live DE-LU Feeds Are Combined"}
+                  Where Every Number Comes From — Live APIs, Recorded Factory Logs &amp; Official Registers
                 </h2>
                 <span className="pill pill-emerald">
                   {sources.length} VERIFIED REAL SOURCES
@@ -677,68 +696,68 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
                   color: "#cbd5e1",
                 }}
               >
-                {dataLineage.why_combined?.explanation ||
-                  "The 80,882-row 1-minute Hebei cement kiln SCADA archive supplies authentic high-frequency pyroprocessing dynamics, paired with German CEMEX Rüdersdorf MaStR/SFI/eFÜ plant registers and live DE-LU EPEX Spot, grid carbon, and Open-Meteo telemetry."}
+                Industrial plants rarely publish live minute-by-minute sensor dumps, so KilnPilot
+                combines three real-data layers: live European grid &amp; plant APIs updating right
+                now, recorded historical factory CSVs for authentic equipment behavior, and official
+                German energy &amp; emissions registers.
               </p>
             </div>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              <OriginBadge badge="RECORDED_SCADA" />
               <OriginBadge badge="LIVE_API" />
+              <OriginBadge badge="RECORDED_SCADA" />
               <OriginBadge badge="OFFICIAL_REGISTER" />
               <OriginBadge badge="MODEL_FORECAST" />
             </div>
           </div>
 
-          {pillars.length > 0 && (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))",
-                gap: 10,
-                marginTop: 6,
-              }}
-            >
-              {pillars.map((pillar, idx) => {
-                const meta = getOriginMeta(pillar.badge);
-                return (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 260px), 1fr))",
+              gap: 10,
+              marginTop: 6,
+            }}
+          >
+            {lineagePillars.map((pillar, idx) => {
+              const meta = getOriginMeta(pillar.badge);
+              return (
+                <div
+                  key={`${pillar.badge}-${idx}`}
+                  style={{
+                    background: "#090f19",
+                    border: "1px solid var(--border)",
+                    borderTop: `2px solid ${meta.dotColor}`,
+                    borderRadius: 8,
+                    padding: "11px 13px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 7,
+                  }}
+                >
                   <div
-                    key={`${pillar.badge}-${pillar.title}-${idx}`}
                     style={{
-                      background: "#090f19",
-                      border: "1px solid var(--border)",
-                      borderTop: `2px solid ${meta.dotColor}`,
-                      borderRadius: 8,
-                      padding: "11px 13px",
                       display: "flex",
-                      flexDirection: "column",
-                      gap: 7,
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 8,
+                      flexWrap: "wrap",
                     }}
                   >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        gap: 8,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <OriginBadge badge={pillar.badge} />
-                      <span className="mono" style={{ fontSize: 10.5, color: "var(--muted)" }}>
-                        PILLAR 0{idx + 1}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>
-                      {pillar.title}
-                    </div>
-                    <div style={{ fontSize: 12, lineHeight: 1.5, color: "#9fb0c7" }}>
-                      {pillar.summary}
-                    </div>
+                    <OriginBadge badge={pillar.badge} />
+                    <span className="mono" style={{ fontSize: 10.5, color: "var(--muted)" }}>
+                      LAYER 0{idx + 1}
+                    </span>
                   </div>
-                );
-              })}
-            </div>
-          )}
+                  <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text)" }}>
+                    {pillar.title}
+                  </div>
+                  <div style={{ fontSize: 12, lineHeight: 1.5, color: "#9fb0c7" }}>
+                    {pillar.summary}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
 
           {/* Compact Source-Composition KPI Strip */}
           <div
@@ -1147,6 +1166,20 @@ export const DataLineagePanel: React.FC<DataLineagePanelProps> = ({
                             VERBATIM RAW DATA SAMPLE ({rawLines.length}{" "}
                             {rawLines.length === 1 ? "LINE" : "LINES"})
                           </div>
+                          {src.id === "cement_kiln_scada" && (
+                            <div
+                              style={{
+                                fontSize: 11.5,
+                                color: "#9fb0c7",
+                                marginBottom: 6,
+                                lineHeight: 1.45,
+                              }}
+                            >
+                              Note: Original CSV headers are in Chinese because this open dataset was
+                              recorded at a cement plant in Hebei; KilnPilot maps all sensors to
+                              standard English labels across the app.
+                            </div>
+                          )}
                           <pre
                             className="mono"
                             style={{

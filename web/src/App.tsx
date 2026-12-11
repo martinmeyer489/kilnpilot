@@ -2,11 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { EpexMarketChart, MiniSparkline, RealHistorianChart, TrajectoryChart } from "./Charts";
 import { DataLineagePanel, OriginBadgeType } from "./DataLineagePanel";
 import { Kiln3DScene } from "./Kiln3DScene";
+import { LiveTelemetryPanel, type LiveTicker } from "./LiveTelemetryPanel";
 import { MultiVerticalPanel } from "./MultiVerticalPanel";
 import { SynopticFlow } from "./SynopticFlow";
 import { Actuators, BootstrapPayload, VerificationResult } from "./types";
 
-type TabId = "control" | "workbench" | "multivertical" | "provenance";
+type TabId = "control" | "live" | "workbench" | "multivertical" | "provenance";
 
 const ORIGIN_CLASS: Record<OriginBadgeType, string> = {
   RECORDED_SCADA: "origin-badge origin-recorded",
@@ -29,34 +30,97 @@ const UNIT_FRIENDLY_NAMES: Record<string, string> = {
   "COOLER-ORC-01": "4. Clinker Cooler, ORC & 110 kV Grid",
 };
 
+const ACTUATOR_PLAIN_LABELS: Record<keyof Actuators, string> = {
+  kiln_feed_tph: "Raw material feed",
+  calciner_coal_tph: "Coal fuel",
+  tail_fan_amps: "Main exhaust fan",
+  head_fan_amps: "Cooler exhaust fan",
+};
+
+const MODEL_PLAIN_LABELS: Record<string, string> = {
+  fcao_arx15: "Cement quality in 15 min (free lime)",
+  inlet_arx15: "Kiln inlet temp in 15 min",
+  draft_arx15: "Furnace suction in 15 min",
+  soft_secondary_air_c: "Cooler air backup sensor",
+  soft_unit_power_kwh_t: "Kiln power backup sensor",
+  soft_std_coal_kgce_t: "Coal rate backup sensor",
+};
+
+function finiteNumberOrNull(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+function extractLiveTicker(raw: unknown): LiveTicker | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+
+  if ("uk_elexon" in obj || "dk_energinet" in obj || "de_energy_charts" in obj) {
+    const uk = (obj.uk_elexon ?? {}) as Record<string, unknown>;
+    const dk = (obj.dk_energinet ?? {}) as Record<string, unknown>;
+    const de = (obj.de_energy_charts ?? {}) as Record<string, unknown>;
+    const ukFreq = (uk.frequency ?? {}) as Record<string, unknown>;
+    return {
+      uk_hz: uk.live ? finiteNumberOrNull(ukFreq.latest_hz) : null,
+      dk_plants_mw: dk.live ? finiteNumberOrNull(dk.central_plants_mw) : null,
+      dk_co2_g_kwh: dk.live ? finiteNumberOrNull(dk.co2_g_kwh) : null,
+      de_price_eur_mwh: de.live ? finiteNumberOrNull(de.epex_price_eur_mwh) : null,
+      live_count: typeof obj.live_source_count === "number" ? obj.live_source_count : 0,
+      fetched_at_utc: typeof obj.fetched_at_utc === "string" ? obj.fetched_at_utc : "",
+    };
+  }
+
+  const nested =
+    obj.ticker && typeof obj.ticker === "object"
+      ? obj.ticker
+      : obj.live_ticker && typeof obj.live_ticker === "object"
+        ? obj.live_ticker
+        : obj;
+  const candidate = nested as Record<string, unknown>;
+  if (!("uk_hz" in candidate || "dk_plants_mw" in candidate || "de_price_eur_mwh" in candidate)) {
+    return null;
+  }
+  return {
+    uk_hz: finiteNumberOrNull(candidate.uk_hz),
+    dk_plants_mw: finiteNumberOrNull(candidate.dk_plants_mw),
+    dk_co2_g_kwh: finiteNumberOrNull(candidate.dk_co2_g_kwh),
+    de_price_eur_mwh: finiteNumberOrNull(candidate.de_price_eur_mwh),
+    live_count: typeof candidate.live_count === "number" ? candidate.live_count : 0,
+    fetched_at_utc: typeof candidate.fetched_at_utc === "string" ? candidate.fetched_at_utc : "",
+  };
+}
+
 export const App: React.FC = () => {
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>("control");
   const [draftActuators, setDraftActuators] = useState<Actuators | null>(null);
   const [liveVer, setLiveVer] = useState<VerificationResult | null>(null);
   const [isCustomWhatIf, setIsCustomWhatIf] = useState(false);
-  const [seekInput, setSeekInput] = useState<number>(43894);
   const [selectedUnit, setSelectedUnit] = useState<string>("KILN-01");
   const [show2DFallback, setShow2DFallback] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
+  const [liveTicker, setLiveTicker] = useState<LiveTicker | null>(null);
 
   const [question, setQuestion] = useState("");
   const [qaReply, setQaReply] = useState<{ answer: string; mode: string; cited_sops: string[] } | null>(null);
   const [qaBusy, setQaBusy] = useState(false);
 
-  const [shiftAuthor, setShiftAuthor] = useState("J. Weber (Leitstand)");
+  const [shiftAuthor, setShiftAuthor] = useState("J. Weber (Control Room)");
   const [shiftArea, setShiftArea] = useState("Pyroprocessing");
   const [shiftNote, setShiftNote] = useState("");
   const simAbortRef = useRef<AbortController | null>(null);
+  const replayInFlightRef = useRef(false);
 
   const applyBundle = (bundle: BootstrapPayload, toast?: string) => {
     setData(bundle);
     setDraftActuators(bundle.recommendation.proposed_actuators);
     setLiveVer(bundle.recommendation.verification);
-    setSeekInput(bundle.state.scada_row_idx);
     setIsCustomWhatIf(false);
+    if (bundle.live_ticker) {
+      setLiveTicker((prev) => prev ?? bundle.live_ticker ?? null);
+    }
     if (toast) setBanner(toast);
   };
 
@@ -72,7 +136,41 @@ export const App: React.FC = () => {
       .catch((err) => setBanner(`Failed to connect to plant gateway: ${String(err)}`));
   }, []);
 
+  const isLiveTab = activeTab === "live";
+  useEffect(() => {
+    if (isLiveTab) return;
+    let cancelled = false;
+    const fetchTicker = async () => {
+      try {
+        const res = await fetch("/api/live-telemetry");
+        if (!res.ok) return;
+        const raw: unknown = await res.json();
+        const ticker = extractLiveTicker(raw);
+        if (!cancelled && ticker) {
+          setLiveTicker(ticker);
+        }
+      } catch {
+        // Ignore transient live-feed errors in background strip polling.
+      }
+    };
+    void fetchTicker();
+    const id = window.setInterval(() => {
+      void fetchTicker();
+    }, 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [isLiveTab]);
+
+  useEffect(() => {
+    if (activeTab !== "control" && isPlaying) {
+      setIsPlaying(false);
+    }
+  }, [activeTab, isPlaying]);
+
   const handleScenario = async (scenarioId: string) => {
+    setIsPlaying(false);
     setBusy(true);
     setQaReply(null);
     try {
@@ -96,35 +194,36 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSeekRow = async (targetIdx: number) => {
-    setBusy(true);
-    try {
-      const res = await fetch("/api/seek", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ row_idx: targetIdx }),
-      });
-      const bundle: BootstrapPayload = await res.json();
-      applyBundle(bundle, `Loaded real historian Row #${bundle.state.scada_row_idx} (${bundle.state.scada_timestamp}).`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleReplay = async (minutes: number) => {
-    setBusy(true);
+  const handleReplay = async (minutes: number, silent = false) => {
+    if (replayInFlightRef.current) return;
+    replayInFlightRef.current = true;
+    if (!silent) setBusy(true);
     try {
       const res = await fetch("/api/replay", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ minutes }),
       });
+      if (!res.ok) return;
       const bundle: BootstrapPayload = await res.json();
-      applyBundle(bundle, `Replayed +${minutes}m in real 2024 SCADA archive → ${bundle.state.scada_timestamp} (Row #${bundle.state.scada_row_idx}).`);
+      applyBundle(bundle);
+      setBanner(null);
     } finally {
-      setBusy(false);
+      replayInFlightRef.current = false;
+      if (!silent) setBusy(false);
     }
   };
+
+  const replayRef = useRef(handleReplay);
+  replayRef.current = handleReplay;
+
+  useEffect(() => {
+    if (!isPlaying || activeTab !== "control") return;
+    const id = window.setInterval(() => {
+      void replayRef.current(1, true);
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [isPlaying, activeTab]);
 
   const handleSliderChange = async (key: keyof Actuators, value: number) => {
     if (!draftActuators) return;
@@ -280,12 +379,19 @@ export const App: React.FC = () => {
   const draftNow = state.kiln_hood_draft_pa;
   const draftNext = liveVer.impact.projected_1h.kiln_hood_draft_pa;
 
-  const tabs: Array<{ id: TabId; label: string }> = [
-    { id: "control", label: "Plant" },
-    { id: "workbench", label: "Sensors & models" },
-    { id: "multivertical", label: "Other industries" },
-    { id: "provenance", label: "Data sources" },
+  const tabs: Array<{ id: TabId; label: string; isLive?: boolean }> = [
+    { id: "control", label: "Cement Plant" },
+    { id: "live", label: "Live Plants", isLive: true },
+    { id: "workbench", label: "Sensors" },
+    { id: "multivertical", label: "Other Factories" },
+    { id: "provenance", label: "Data Sources" },
   ];
+
+  const hasTickerValues =
+    liveTicker !== null &&
+    (liveTicker.uk_hz !== null ||
+      liveTicker.dk_plants_mw !== null ||
+      liveTicker.de_price_eur_mwh !== null);
 
   return (
     <div className="app-shell">
@@ -306,6 +412,7 @@ export const App: React.FC = () => {
               className={`nav-tab ${activeTab === t.id ? "active" : ""}`}
               onClick={() => setActiveTab(t.id)}
             >
+              {t.isLive && <span className="live-dot" aria-hidden="true" />}
               {t.label}
             </button>
           ))}
@@ -314,6 +421,38 @@ export const App: React.FC = () => {
           </a>
         </nav>
       </header>
+
+      <button type="button" className="live-strip" onClick={() => setActiveTab("live")}>
+        <span className="live-strip-title">
+          <span className="live-dot" aria-hidden="true" />
+          LIVE EUROPEAN GRIDS RIGHT NOW
+        </span>
+        {hasTickerValues && liveTicker ? (
+          <span className="live-strip-metrics">
+            <span className="live-strip-item">
+              UK Grid <strong>{liveTicker.uk_hz !== null ? `${liveTicker.uk_hz.toFixed(2)} Hz` : "— Hz"}</strong>
+            </span>
+            <span className="live-strip-sep" aria-hidden="true">·</span>
+            <span className="live-strip-item">
+              Denmark Plants{" "}
+              <strong>
+                {liveTicker.dk_plants_mw !== null ? `${liveTicker.dk_plants_mw.toFixed(0)} MW` : "— MW"}
+                {liveTicker.dk_co2_g_kwh !== null ? ` (${liveTicker.dk_co2_g_kwh.toFixed(0)} gCO₂/kWh)` : ""}
+              </strong>
+            </span>
+            <span className="live-strip-sep" aria-hidden="true">·</span>
+            <span className="live-strip-item">
+              Germany Power{" "}
+              <strong>
+                {liveTicker.de_price_eur_mwh !== null ? `${liveTicker.de_price_eur_mwh.toFixed(0)} €/MWh` : "— €/MWh"}
+              </strong>
+            </span>
+          </span>
+        ) : (
+          <span className="live-strip-loading">Fetching live European grid &amp; plant telemetry...</span>
+        )}
+        <span className="live-strip-cta">Open live plant feed →</span>
+      </button>
 
       {banner && (
         <div className="toast-banner">
@@ -331,19 +470,19 @@ export const App: React.FC = () => {
             <li>
               <span className="how-num">1</span>
               <span>
-                <strong>Pick a moment</strong> recorded at a real cement kiln in 2024
+                <strong>Pick a real factory moment</strong>
               </span>
             </li>
             <li>
               <span className="how-num">2</span>
               <span>
-                <strong>The AI reads 20 sensors</strong> and suggests a setting change
+                <strong>See what the AI suggests</strong>
               </span>
             </li>
             <li>
               <span className="how-num">3</span>
               <span>
-                <strong>7 fixed safety rules</strong> decide if the change may be applied
+                <strong>7 safety rules check it first</strong>
               </span>
             </li>
           </ol>
@@ -352,7 +491,7 @@ export const App: React.FC = () => {
           <section className="scenario-bar scenario-bar-clean" aria-label="Real recorded moments">
             {data.scenarios.map((sc, i) => {
               const plain = story.scenario_plain_labels?.[sc.id];
-              const isActive = state.scenario_id === sc.id && state.scada_row_idx === sc.scada_row_idx;
+              const isActive = state.scenario_id === sc.id;
               const title = (plain?.short_title || sc.title).replace(/^\d+\.\s*/, "");
               return (
                 <button
@@ -381,14 +520,25 @@ export const App: React.FC = () => {
                     Drag to rotate · click a part to see its sensors · recorded {state.scada_timestamp}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ padding: "4px 9px", fontSize: 11 }}
-                  onClick={() => setShow2DFallback((v) => !v)}
-                >
-                  {show2DFallback ? "3D view" : "2D view"}
-                </button>
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className={`btn ${isPlaying ? "btn-playing" : ""}`}
+                    style={{ padding: "4px 10px", fontSize: 11 }}
+                    onClick={() => setIsPlaying((v) => !v)}
+                    aria-pressed={isPlaying}
+                  >
+                    {isPlaying ? "⏸ Pause" : "▶ Live replay"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: "4px 9px", fontSize: 11 }}
+                    onClick={() => setShow2DFallback((v) => !v)}
+                  >
+                    {show2DFallback ? "3D view" : "2D view"}
+                  </button>
+                </div>
               </div>
               {show2DFallback ? (
                 <SynopticFlow state={state} proposed={draftActuators} otPackets={ot.packets} />
@@ -433,7 +583,7 @@ export const App: React.FC = () => {
                   <ul className="change-list">
                     {changes.map(({ row, val }) => (
                       <li key={row.semantic_id}>
-                        <span>{row.label}</span>
+                        <span>{ACTUATOR_PLAIN_LABELS[row.semantic_id] || row.label}</span>
                         <span className="mono">
                           {row.current.toFixed(1)} → <strong>{val.toFixed(1)}</strong> {row.eng_unit}
                         </span>
@@ -449,15 +599,17 @@ export const App: React.FC = () => {
                 )}
                 <div className="forecast-row">
                   <div>
-                    <div className="forecast-label">Free lime in 1 h (limit 1.85 %)</div>
+                    <div className="forecast-label">Quality in 1 h (Free lime · Safe ≤ 1.85 %)</div>
                     <div className="mono forecast-val">
-                      {fcaoNow.toFixed(2)} → <span style={{ color: fcaoNext <= 1.85 ? "#34d399" : "#f87171" }}>{fcaoNext.toFixed(2)} %</span>
+                      {fcaoNow === 0 ? "no reading" : fcaoNow.toFixed(2)} →{" "}
+                      <span style={{ color: fcaoNext <= 1.85 ? "#34d399" : "#f87171" }}>{fcaoNext.toFixed(2)} %</span>
                     </div>
                   </div>
                   <div>
-                    <div className="forecast-label">Kiln suction in 1 h (safe ≤ −180 Pa)</div>
+                    <div className="forecast-label">Suction in 1 h (Draft · Safe ≤ −180 Pa)</div>
                     <div className="mono forecast-val">
-                      {draftNow.toFixed(0)} → <span style={{ color: draftNext <= -180 ? "#34d399" : "#f87171" }}>{draftNext.toFixed(0)} Pa</span>
+                      {draftNow.toFixed(0)} →{" "}
+                      <span style={{ color: draftNext <= -180 ? "#34d399" : "#f87171" }}>{draftNext.toFixed(0)} Pa</span>
                     </div>
                   </div>
                 </div>
@@ -478,9 +630,16 @@ export const App: React.FC = () => {
                     const ok = liveVer.rules.filter((r) => r.status === "PASS").length;
                     const warn = liveVer.rules.filter((r) => r.status === "WARN").length;
                     const bad = liveVer.rules.length - ok - warn;
+                    if (warn === 0 && bad === 0 && liveVer.approved_to_stage) {
+                      return (
+                        <>
+                          <strong>{ok} of {liveVer.rules.length}</strong> safety rules passed
+                        </>
+                      );
+                    }
                     return (
                       <>
-                        <strong>{ok} of {liveVer.rules.length}</strong> safety rules passed
+                        <strong>{ok} of {liveVer.rules.length}</strong> passed
                         {warn > 0 && `, ${warn} warning${warn > 1 ? "s" : ""}`}
                         {bad > 0 && `, ${bad} blocked`}
                         {!liveVer.approved_to_stage && " — change not allowed"}
@@ -508,19 +667,19 @@ export const App: React.FC = () => {
           {/* 4 key numbers */}
           <section className="kpi-ribbon kpi-ribbon-clean" aria-label="Key numbers">
             <div className={`kpi-card ${fcaoNow > 1.85 ? "kpi-alert" : ""}`}>
-              <div className="kpi-label">Clinker quality (free lime)</div>
+              <div className="kpi-label">Cement quality</div>
               <div className="kpi-val">{fcaoNow === 0 ? "no reading" : `${fcaoNow.toFixed(2)} %`}</div>
-              <div className="kpi-foot">Must stay below 1.85 % · lab sensor</div>
+              <div className="kpi-foot">Free lime · safe below 1.85 %</div>
             </div>
             <div className={`kpi-card ${draftNow > -180 ? "kpi-alert" : ""}`}>
-              <div className="kpi-label">Kiln suction</div>
+              <div className="kpi-label">Furnace suction</div>
               <div className="kpi-val">{draftNow.toFixed(0)} Pa</div>
               <div className="kpi-foot">More negative = safer · plant sensor</div>
             </div>
             <div className="kpi-card">
-              <div className="kpi-label">Raw material input</div>
+              <div className="kpi-label">Material &amp; fuel</div>
               <div className="kpi-val">{state.actuators.kiln_feed_tph.toFixed(0)} t/h</div>
-              <div className="kpi-foot">Fuel: {state.actuators.calciner_coal_tph.toFixed(1)} t/h coal</div>
+              <div className="kpi-foot">Coal fuel: {state.actuators.calciner_coal_tph.toFixed(1)} t/h</div>
             </div>
             <div className={`kpi-card ${state.epex_price_eur_mwh >= 150 ? "kpi-warn" : ""}`}>
               <div className="kpi-label">German power price · live</div>
@@ -714,78 +873,87 @@ export const App: React.FC = () => {
         </>
       )}
 
-      {/* TAB 2: 20 REAL SCADA TAGS & HONEST ML VALIDATION */}
+      {/* TAB 2: LIVE EUROPEAN GRIDS & PLANTS */}
+      {activeTab === "live" && <LiveTelemetryPanel onTickerUpdate={setLiveTicker} />}
+
+      {/* TAB 3: 20 PLANT SENSORS & FORECAST ACCURACY */}
       {activeTab === "workbench" && (
         <div className="control-grid">
           <div className="card">
             <div className="card-header">
               <div>
-                <h2 className="card-title">20 Real DCS/AutoLab Tags (GB18030 CSV → ISA-95 Unified Namespace)</h2>
+                <h2 className="card-title">20 Plant Sensors</h2>
                 <div className="card-subtitle">
-                  Trailing 12-minute real historian samples at {state.scada_timestamp} (Row #{state.scada_row_idx}).
+                  1-minute readings recorded at {state.scada_timestamp}.
                 </div>
               </div>
               <span className={`pill ${ot.summary.fault_count > 0 ? "pill-red" : "pill-emerald"}`}>
-                {ot.summary.good_tags}/20 TAGS HEALTHY
+                {ot.summary.good_tags}/20 SENSORS OK
               </span>
             </div>
             <div style={{ overflowX: "auto" }}>
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>ISA-95 Tag / Raw CSV Header</th>
-                    <th>Equipment &amp; Envelope</th>
-                    <th>Real Reading</th>
-                    <th>12m Real Sparkline</th>
-                    <th>Quality / σ₈</th>
+                    <th>Sensor</th>
+                    <th>Normal range</th>
+                    <th>Reading</th>
+                    <th>Last 12 min</th>
+                    <th>Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {ot.packets.map((pkt) => (
-                    <tr key={pkt.semantic_id}>
-                      <td>
-                        <div className="mono" style={{ color: "#7dd3fc", fontWeight: 600 }}>
-                          {pkt.ot_tag}
-                        </div>
-                        <div className="mono" style={{ fontSize: 10.8, color: "#94a3b8" }}>
-                          Raw: {pkt.raw_column}
-                        </div>
-                      </td>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{pkt.label}</div>
-                        <div style={{ fontSize: 11, color: "#8b9bb4" }}>
-                          {pkt.unit_id} · [{pkt.normal_min}, {pkt.normal_max}] {pkt.eng_unit}
-                        </div>
-                      </td>
-                      <td className="mono" style={{ fontWeight: 700 }}>
-                        {pkt.value} {pkt.eng_unit}
-                        {pkt.soft_sensor_value !== null && (
-                          <div style={{ color: "#fbbf24", fontSize: 10.5 }}>
-                            Ridge Est: {pkt.soft_sensor_value} {pkt.eng_unit}
+                  {ot.packets.map((pkt) => {
+                    const statusText =
+                      pkt.status === "FROZEN"
+                        ? "Frozen"
+                        : pkt.status === "DROPOUT"
+                          ? "Dropped out"
+                          : pkt.in_normal_envelope
+                            ? "OK"
+                            : "Watch";
+                    const pillCls =
+                      pkt.status === "GOOD"
+                        ? pkt.in_normal_envelope
+                          ? "pill-emerald"
+                          : "pill-amber"
+                        : "pill-red";
+                    return (
+                      <tr key={pkt.semantic_id}>
+                        <td>
+                          <div style={{ fontWeight: 600, color: "#e2e8f0" }}>{pkt.label}</div>
+                          <div className="mono" style={{ fontSize: 10.5, color: "#64748b" }}>
+                            {pkt.ot_tag}
                           </div>
-                        )}
-                      </td>
-                      <td>
-                        <MiniSparkline samples={pkt.samples} status={pkt.status} />
-                      </td>
-                      <td>
-                        <span
-                          className={`pill ${
-                            pkt.status === "GOOD"
-                              ? pkt.in_normal_envelope
-                                ? "pill-emerald"
-                                : "pill-amber"
-                              : "pill-red"
-                          }`}
-                        >
-                          {pkt.status}
-                        </span>
-                        <div className="mono" style={{ fontSize: 10.5, color: "#8b9bb4", marginTop: 3 }}>
-                          σ₈={pkt.sigma_8.toFixed(3)} {pkt.is_sampled_hold ? "(Lab/Hold)" : ""}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td>
+                          <div className="mono" style={{ fontSize: 11.5, color: "#cbd5e1" }}>
+                            [{pkt.normal_min}, {pkt.normal_max}] {pkt.eng_unit}
+                          </div>
+                          <div style={{ fontSize: 11, color: "#8b9bb4" }}>
+                            {(UNIT_FRIENDLY_NAMES[pkt.unit_id] || pkt.unit_id).replace(/^\d+\.\s*/, "")}
+                          </div>
+                        </td>
+                        <td className="mono" style={{ fontWeight: 700 }}>
+                          {pkt.value} {pkt.eng_unit}
+                          {pkt.soft_sensor_value !== null && (
+                            <div style={{ color: "#fbbf24", fontSize: 10.5 }}>
+                              Backup estimate: {pkt.soft_sensor_value} {pkt.eng_unit}
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <MiniSparkline samples={pkt.samples} status={pkt.status} />
+                        </td>
+                        <td>
+                          <span className={`pill ${pillCls}`}>{statusText}</span>
+                          <div className="mono" style={{ fontSize: 10.5, color: "#8b9bb4", marginTop: 3 }}>
+                            {pkt.is_sampled_hold ? "Hourly lab reading" : `8-min Δσ ${pkt.sigma_8.toFixed(2)}`}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -795,32 +963,34 @@ export const App: React.FC = () => {
             <div className="card">
               <div className="card-header">
                 <div>
-                  <h2 className="card-title">Empirical System-ID vs. Naive Persistence Baseline ({prov.kiln_clean_train_rows.toLocaleString()} Active Rows)</h2>
+                  <h2 className="card-title">How Accurate Are the Forecasts?</h2>
                   <div className="card-subtitle">
-                    Chronological 80/20 split comparing Ridge ARX against holding the current reading flat.
+                    Tested on later unseen weeks of the real kiln log vs. simply assuming nothing changes.
                   </div>
                 </div>
               </div>
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Model</th>
-                    <th>Ridge MAE / R²</th>
-                    <th>Naive Persistence</th>
+                    <th>Forecast</th>
+                    <th>AI Error / R²</th>
+                    <th>If Nothing Changes</th>
                     <th>Notes</th>
                   </tr>
                 </thead>
                 <tbody>
                   {Object.entries(prov.model_validation).map(([name, m]) => (
                     <tr key={name}>
-                      <td className="mono" style={{ color: "#7dd3fc" }}>{name}</td>
+                      <td style={{ color: "#7dd3fc", fontWeight: 600 }}>
+                        {MODEL_PLAIN_LABELS[name] || name}
+                      </td>
                       <td className="mono" style={{ fontWeight: 700 }}>
                         {m.test_mae} / {m.test_r2.toFixed(3)}
                       </td>
                       <td className="mono" style={{ color: "#94a3b8" }}>
                         {m.persistence_mae !== null && m.persistence_mae !== undefined
                           ? `${m.persistence_mae} / ${m.persistence_r2?.toFixed(3)}`
-                          : "Mean baseline"}
+                          : "Average baseline"}
                       </td>
                       <td style={{ fontSize: 11.2, color: "#cbd5e1" }}>{m.modeling_note || "—"}</td>
                     </tr>
@@ -831,7 +1001,12 @@ export const App: React.FC = () => {
 
             <div className="card">
               <div className="card-header">
-                <h2 className="card-title">Operator Shift Handover Memory</h2>
+                <div>
+                  <h2 className="card-title">Operator Shift Notes</h2>
+                  <div className="card-subtitle">
+                    Notes left by operators are checked by the AI before its next suggestion.
+                  </div>
+                </div>
               </div>
               <form onSubmit={handleAddShiftLog}>
                 <div className="input-row">
@@ -857,10 +1032,10 @@ export const App: React.FC = () => {
                     className="text-input"
                     value={shiftNote}
                     onChange={(e) => setShiftNote(e.target.value)}
-                    placeholder="Add live operator floor note..."
+                    placeholder="Add a shift handover note for the next operator..."
                   />
                   <button type="submit" className="btn btn-approve" disabled={busy}>
-                    Ingest Note
+                    Save Note
                   </button>
                 </div>
               </form>
@@ -880,14 +1055,14 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: OTHER REAL FACTORIES (PULP & PAPER + 110 KV SUBSTATION) */}
+      {/* TAB 4: OTHER REAL FACTORIES */}
       {activeTab === "multivertical" && (
         <div style={{ marginTop: 12 }}>
           <MultiVerticalPanel data={data.multi_vertical} />
         </div>
       )}
 
-      {/* TAB 4: WHERE DOES THE DATA COME FROM? (LINEAGE, RAW SAMPLES, REGISTERS & AUDIT) */}
+      {/* TAB 5: DATA SOURCES */}
       {activeTab === "provenance" && (
         <div style={{ marginTop: 12 }}>
           <DataLineagePanel dataLineage={data.data_lineage} modelValidation={prov.model_validation} />
@@ -896,9 +1071,9 @@ export const App: React.FC = () => {
             <div className="card">
               <div className="card-header">
                 <div>
-                  <h2 className="card-title">CEMEX Rüdersdorf MaStR ORC Assets ({mastr.target_operator_abr}) &amp; 17. BImSchV</h2>
+                  <h2 className="card-title">CEMEX Rüdersdorf Waste-Heat Turbines (MaStR)</h2>
                   <div className="card-subtitle">
-                    Official waste-heat recovery turbines + live eFÜ stack portal ({efue.live_reachable ? `PNG ${efue.png_dimensions}` : "17. BImSchV"}).
+                    Registered waste-heat generators ({mastr.target_operator_abr}) and 17. BImSchV stack portal ({efue.live_reachable ? `PNG ${efue.png_dimensions}` : "limits active"}).
                   </div>
                 </div>
                 {renderOriginBadge("OFFICIAL_REGISTER")}
@@ -927,7 +1102,7 @@ export const App: React.FC = () => {
 
             <div className="card">
               <div className="card-header">
-                <h2 className="card-title">Immutable EU AI Act / ISO 27001 Operator Audit Log ({data.audit_trail.length})</h2>
+                <h2 className="card-title">Saved Decision History ({data.audit_trail.length})</h2>
               </div>
               <table className="data-table">
                 <thead>

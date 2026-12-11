@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import threading
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .agent import answer_operator_question, generate_copilot_recommendation
 from .lineage import METRIC_GLOSSARY, build_data_lineage, build_plain_english_story
@@ -22,6 +22,11 @@ from .real_data import (
     get_historian,
     get_substation_15m_profile,
     load_german_cement_plants,
+)
+from .realtime_telemetry import (
+    get_cached_live_summary,
+    get_live_telemetry_snapshot,
+    warm_live_telemetry_async,
 )
 from .safety import verify_setpoint_proposal
 from .semantic_model import export_semantic_catalog
@@ -151,6 +156,7 @@ class PlantController:
             ),
             "metric_glossary": METRIC_GLOSSARY,
             "multi_vertical": get_multi_vertical_showcase(self.state.epex_price_eur_mwh),
+            "live_ticker": get_cached_live_summary(),
             "shift_logs": shift_logs,
             "audit_trail": self.store.list_audit_events(),
             "llm_configured": bool(
@@ -407,6 +413,18 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
             if path == "/api/bootstrap":
                 self._send_json(200, controller.get_bootstrap())
                 return
+            if path == "/api/live-telemetry":
+                qs = parse_qs(urlsplit(self.path).query)
+                force = qs.get("force", ["0"])[0] == "1"
+                self._send_json(
+                    200,
+                    get_live_telemetry_snapshot(
+                        controller.state.epex_price_eur_mwh,
+                        controller.state.grid_carbon_g_kwh,
+                        force=force,
+                    ),
+                )
+                return
 
             rel = path.lstrip("/") or "index.html"
             target = (static_dir / rel).resolve()
@@ -418,6 +436,17 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
                     target = static_dir / "index.html"
                 if target.is_file():
                     data = target.read_bytes()
+                    if target.name == "index.html":
+                        html = data.decode("utf-8")
+                        css_file = static_dir / "styles.css"
+                        js_file = static_dir / "app.js"
+                        if css_file.is_file():
+                            css_v = int(css_file.stat().st_mtime)
+                            html = html.replace('"/styles.css"', f'"/styles.css?v={css_v}"')
+                        if js_file.is_file():
+                            js_v = int(js_file.stat().st_mtime)
+                            html = html.replace('"/app.js"', f'"/app.js?v={js_v}"')
+                        data = html.encode("utf-8")
                     ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
                     if target.suffix == ".js":
                         ctype = "text/javascript; charset=utf-8"
@@ -427,7 +456,9 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
                         ctype = "text/html; charset=utf-8"
                     self.send_response(200)
                     self.send_header("Content-Type", ctype)
-                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+                    self.send_header("Pragma", "no-cache")
+                    self.send_header("Expires", "0")
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     if self.command != "HEAD":
@@ -483,6 +514,11 @@ def create_http_handler(controller: PlantController, static_dir: Path = WEB_DIST
 
 def run_server(host: str = "0.0.0.0", port: int = 8098) -> None:
     controller = PlantController()
+    if os.environ.get("KILNPILOT_OFFLINE") != "1":
+        warm_live_telemetry_async(
+            controller.state.epex_price_eur_mwh,
+            controller.state.grid_carbon_g_kwh,
+        )
     handler_cls = create_http_handler(controller)
     srv = ThreadingHTTPServer((host, port), handler_cls)
     print(

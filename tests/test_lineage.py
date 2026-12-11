@@ -41,7 +41,7 @@ class LineageAndStoryTestSuite(unittest.TestCase):
             self.assertTrue(pillar["summary"])
 
         sources = lineage["sources"]
-        self.assertEqual(len(sources), 8)
+        self.assertEqual(len(sources), 10)
         required_keys = {
             "id",
             "name",

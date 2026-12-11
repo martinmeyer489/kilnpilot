@@ -2151,7 +2151,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
         className="scene-pin" style={pinCardStyle("PREHEATER-C2-C4")}
       >
         <div className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: "#7dd3fc", marginBottom: 2 }}>
-          1. Preheater &amp; Feed
+          1. Raw Material Tower
         </div>
         <div className="mono" style={{ fontSize: 10.3, color: "#e2e8f0" }}>
           Feed:{" "}
@@ -2165,7 +2165,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
           </span>
         </div>
         <div className="mono" style={{ fontSize: 10.3, color: "#94a3b8" }}>
-          C4B: <span style={{ color: "#fdba74" }}>{state.c4b_outlet_temp_c.toFixed(0)} °C</span>
+          Tower: <span style={{ color: "#fdba74" }}>{state.c4b_outlet_temp_c.toFixed(0)}°C</span>
         </div>
       </button>
 
@@ -2175,23 +2175,23 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
         }}
         type="button"
         onClick={() => handleSelectUnitAndFocus("CALCINER-01")}
-        className="scene-pin" style={pinCardStyle("CALCINER-01", pinSummary.draftHigh, pinSummary.draftWarn && !pinSummary.draftHigh)}
+        className="scene-pin" style={pinCardStyle("CALCINER-01", pinSummary.draftHigh, state.kiln_hood_draft_pa > -180 && !pinSummary.draftHigh)}
       >
         <div className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: "#fbbf24", marginBottom: 2 }}>
-          2. Calciner &amp; Draft
+          2. Exhaust &amp; Suction
         </div>
         <div
           className="mono"
           style={{
             fontSize: 10.3,
             fontWeight: 700,
-            color: pinSummary.draftHigh ? "#f87171" : pinSummary.draftWarn ? "#fbbf24" : "#34d399",
+            color: pinSummary.draftHigh ? "#f87171" : state.kiln_hood_draft_pa > -180 ? "#fbbf24" : "#34d399",
           }}
         >
-          Draft: {state.kiln_hood_draft_pa.toFixed(0)} Pa {pinSummary.draftHigh ? "BLOWBACK" : ""}
+          Suction: {state.kiln_hood_draft_pa.toFixed(0)} Pa{state.kiln_hood_draft_pa > -180 ? " BLOWBACK" : ""}
         </div>
         <div className="mono" style={{ fontSize: 10.3, color: "#94a3b8" }}>
-          ID Fan:{" "}
+          Fan:{" "}
           <span
             style={{
               color: Math.abs(proposed.tail_fan_amps - state.actuators.tail_fan_amps) >= 0.05 ? "#38bdf8" : "#e2e8f0",
@@ -2223,7 +2223,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
             marginBottom: 2,
           }}
         >
-          <span>3. Rotary Kiln</span>
+          <span>3. Rotating Furnace</span>
           {pinSummary.isLocked && (
             <span
               style={{
@@ -2236,12 +2236,12 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
                 fontWeight: 800,
               }}
             >
-              SAFETY LOCKED
+              LOCKED
             </span>
           )}
         </div>
         <div className="mono" style={{ fontSize: 10.3, color: "#e2e8f0" }}>
-          Inlet: <span style={{ color: "#fdba74", fontWeight: 700 }}>{state.kiln_inlet_temp_c.toFixed(0)} °C</span>
+          Temp: <span style={{ color: "#fdba74", fontWeight: 700 }}>{state.kiln_inlet_temp_c.toFixed(0)}°C</span>
         </div>
         <div className="mono" style={{ fontSize: 10.3, color: "#94a3b8" }}>
           Coal:{" "}
@@ -2267,7 +2267,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
         className="scene-pin" style={pinCardStyle("COOLER-ORC-01", pinSummary.secFrozen || pinSummary.freeLimeBad)}
       >
         <div className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: "#34d399", marginBottom: 2 }}>
-          4. Cooler, ORC &amp; Lab
+          4. Cooler &amp; Quality
         </div>
         <div
           className="mono"
@@ -2277,10 +2277,11 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
             color: pinSummary.freeLimeBad ? "#f87171" : "#34d399",
           }}
         >
-          f-CaO:{" "}
-          {state.free_lime_pct === 0
-            ? "0.00% DROPOUT"
-            : `${state.free_lime_pct.toFixed(2)} wt%${state.free_lime_pct > 1.85 ? " (>1.85%)" : ""}`}
+          Unbaked lime:{" "}
+          {state.free_lime_pct === 0 ||
+          otPackets.some((p) => p.semantic_id === "free_lime_pct" && p.status === "DROPOUT")
+            ? "No reading"
+            : `${state.free_lime_pct.toFixed(2)}%`}
         </div>
         <div
           className="mono"
@@ -2288,12 +2289,30 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
             fontSize: 10.3,
             color: pinSummary.secFrozen ? "#22d3ee" : "#cbd5e1",
             fontWeight: pinSummary.secFrozen ? 700 : 400,
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
           }}
         >
-          Sec Air: {state.secondary_air_temp_c.toFixed(0)} °C {pinSummary.secFrozen ? "[FROZEN]" : ""}
+          <span>Hot air: {state.secondary_air_temp_c.toFixed(0)}°C</span>
+          {pinSummary.secFrozen && (
+            <span
+              style={{
+                background: "rgba(34, 211, 238, 0.16)",
+                border: "1px solid rgba(34, 211, 238, 0.55)",
+                color: "#67e8f9",
+                borderRadius: 4,
+                padding: "0px 4px",
+                fontSize: 8.8,
+                fontWeight: 800,
+              }}
+            >
+              [FROZEN]
+            </span>
+          )}
         </div>
         <div className="mono" style={{ fontSize: 9.8, color: "#94a3b8" }}>
-          ORC {state.orc_waste_heat_mw.toFixed(2)} MW · €{state.epex_price_eur_mwh.toFixed(0)}/MWh
+          Power: €{state.epex_price_eur_mwh.toFixed(0)}/MWh
         </div>
       </button>
     </div>

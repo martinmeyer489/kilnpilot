@@ -494,7 +494,7 @@ def answer_operator_question(
     faults = [p for p in ot_snapshot["packets"] if p["status"] != "GOOD"]
     if any(k in ql for k in ("frozen", "sensor", "dropout", "ti401", "lock", "fault")):
         if faults:
-            desc = "; ".join(f"{p['ot_tag']} ({p['raw_column']}) is {p['status']}" for p in faults[:4])
+            desc = "; ".join(f"{p['label']} ({p['ot_tag']}) is {p['status']}" for p in faults[:4])
             soft = ot_snapshot["summary"]["soft_sensors"]
             ans = (
                 f"In real SCADA Row #{state.scada_row_idx} ({state.scada_timestamp}), {desc}. "
