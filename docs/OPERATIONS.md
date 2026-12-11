@@ -28,4 +28,4 @@ cd /home/martin/kilnpilot && docker compose restart && sleep 4 && curl -s http:/
 
 ## Open Items
 - [x] **GitHub Showcase Publish**: Public repository created and pushed at `https://github.com/martinmeyer489/kilnpilot`, registered in `~/publish_showcase.py`, and linked in `martinmeyer489-profile/README.md`.
-- [ ] **Cloudflare DNS CNAME for `kiln.martin-agent.win`**: Tunnel ingress (`kiln.martin-agent.win` → `http://127.0.0.1:8098`) is configured and live on `paperclip-cloudflared-1` (v15), but `CLOUDFLARE_API_TOKEN` lacks `Zone:DNS:Edit` (`HTTP 403`). Add one proxied CNAME record in Cloudflare Dashboard (`DNS` → `Records` for `martin-agent.win`): `CNAME kiln -> 66d8cba3-332d-42ae-869d-c50bdd5c40d0.cfargotunnel.com` (Proxied), then add the `[Live App ↗](https://kiln.martin-agent.win)` link in `martinmeyer489-profile/README.md`.
+- [x] **Cloudflare DNS CNAME for `kiln.martin-agent.win`**: added by the user in the Cloudflare dashboard (2026-12-11). Note: the agent `CLOUDFLARE_API_TOKEN` has no `Zone:DNS:Edit`, so new tunnel hostnames added via API also need a manual CNAME `<name> -> 66d8cba3-332d-42ae-869d-c50bdd5c40d0.cfargotunnel.com` (Proxied).
