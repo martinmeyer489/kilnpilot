@@ -7,6 +7,7 @@
 ![React + TypeScript](https://img.shields.io/badge/Frontend-React_18_%2B_TypeScript-38bdf8?style=flat-square&logo=react&logoColor=black)
 ![Real Sensor Rows](https://img.shields.io/badge/Real_Industrial_Telemetry-134%2C320_SCADA_Rows-10b981?style=flat-square)
 ![Compliance](https://img.shields.io/badge/Governance-EU_AI_Act_Art.14_%7C_17._BImSchV_%7C_EN_197--1-f59e0b?style=flat-square)
+[![Live Control Room](https://img.shields.io/badge/Live_Demo-kiln.martin--agent.win-10b981?style=flat-square)](https://kiln.martin-agent.win)
 
 ![KilnPilot Real-Data Operator Control Room](docs/control-room-preview.png)
 
@@ -47,6 +48,9 @@ Walking onto an industrial plant floor as a Forward Deployed Engineer means conf
      - **15-min Clinker Free-Lime ARX (`fcao_arx15`):** Holdout **$R^2 = 0.800$**, $\text{MAE} = 0.065\text{ wt\%}$
      - **15-min Kiln Hood Draft ARX (`draft_arx15`):** Holdout **$R^2 = 0.713$**, $\text{MAE} = 34.9\text{ Pa}$
      - **Kiln Specific Power Soft-Sensor (`soft_unit_power_kwh_t`):** Holdout $\text{MAE} = 0.63\text{ kWh/t}$ (~2.4% relative error on `~25.7 kWh/t` steady draw)
+   - **Modeling Transparency:**
+     - `f_CaO` is an hourly AutoLab sample-and-hold measurement, so short-horizon persistence contributes significantly to 15-min $R^2 = 0.800$.
+     - Because observational kiln SCADA is feedback-controlled (collinear coal/feed/fan signals), `predict_arx_15m` in `kilnpilot/real_data.py` pairs the learned Ridge ARX transition with explicit directional physical sensitivity priors (`-0.22 * d_coal_ratio` for free-lime and `-14.5 * d_tail_fan_amps` for hood draft) for counterfactual What-If rollouts.
 
 ---
 
