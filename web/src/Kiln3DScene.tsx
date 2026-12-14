@@ -37,6 +37,12 @@ export interface Kiln3DSceneProps {
   onToggleViewMode?: () => void;
   guardrailOk?: boolean;
   setpointLimits?: Partial<Record<keyof Actuators, SetpointLimitSpec>>;
+  fullViewport?: boolean;
+  hideBuiltInDock?: boolean;
+  topHud?: React.ReactNode;
+  bottomHud?: React.ReactNode;
+  overlayDrawer?: React.ReactNode;
+  extraToolbarControls?: React.ReactNode;
 }
 
 interface CameraView {
@@ -53,8 +59,8 @@ const CAMERA_PRESETS: PresetConfig[] = [
   {
     id: "full",
     label: "Full",
-    position: [1.2, 11.4, 24.8],
-    target: [0.4, 3.6, 0.2],
+    position: [1.2, 11.6, 26.8],
+    target: [0.4, 2.8, 0.2],
   },
   {
     id: "preheater",
@@ -1433,8 +1439,15 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
   onToggleViewMode,
   guardrailOk = true,
   setpointLimits,
+  fullViewport = false,
+  hideBuiltInDock = false,
+  topHud,
+  bottomHud,
+  overlayDrawer,
+  extraToolbarControls,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
   const [activePreset, setActivePreset] = useState<PresetId | null>("full");
@@ -1455,6 +1468,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
     selectedUnit,
     energyExcessGjT,
     unitStatuses,
+    fullViewport,
   });
   telemetryRef.current = {
     state,
@@ -1464,6 +1478,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
     selectedUnit,
     energyExcessGjT,
     unitStatuses,
+    fullViewport,
   };
 
   const onSelectUnitRef = useRef(onSelectUnit);
@@ -1508,14 +1523,29 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
     };
   }, []);
 
+  const lastHandledSelectionRef = useRef<string | null | undefined>(selectedUnit);
+
   const handleSelectUnitAndFocus = useCallback(
     (unitId: UnitId) => {
+      lastHandledSelectionRef.current = unitId;
       onSelectUnitRef.current?.(unitId);
       const targetConfig = UNIT_CAMERA_VIEWS[unitId];
       startCameraGlide(targetConfig.view, targetConfig.preset);
     },
     [startCameraGlide],
   );
+
+  // Programmatic camera glide when selectedUnit changes externally (e.g., bottom unit tabs or zone chips)
+  useEffect(() => {
+    if (selectedUnit === lastHandledSelectionRef.current) return;
+    lastHandledSelectionRef.current = selectedUnit;
+    if (selectedUnit && UNIT_IDS.includes(selectedUnit as UnitId)) {
+      const targetConfig = UNIT_CAMERA_VIEWS[selectedUnit as UnitId];
+      startCameraGlide(targetConfig.view, targetConfig.preset);
+    } else if (selectedUnit === "" || selectedUnit === null) {
+      startCameraGlide(CAMERA_PRESETS[0], "full");
+    }
+  }, [selectedUnit, startCameraGlide]);
 
   // Derived pin status flags (recomputed only when React props change)
   const pinSummary = useMemo(() => {
@@ -1536,9 +1566,9 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
   }, [interlockBlocked, otPackets, state.free_lime_pct, state.kiln_hood_draft_pa]);
 
   useEffect(() => {
-    const container = containerRef.current;
+    const stage = stageRef.current || containerRef.current;
     const canvas = canvasRef.current;
-    if (!container || !canvas) return;
+    if (!stage || !canvas) return;
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -1556,8 +1586,8 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
       return;
     }
 
-    const initW = Math.max(1, container.clientWidth || 720);
-    const initH = Math.max(1, container.clientHeight || 460);
+    const initW = Math.max(1, stage.clientWidth || 720);
+    const initH = Math.max(1, stage.clientHeight || 460);
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(initW, initH, false);
@@ -1705,7 +1735,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointerup", onPointerUp);
 
-    // ResizeObserver for crisp responsive rendering
+    // ResizeObserver for crisp responsive rendering against canvas stage
     const resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
@@ -1715,7 +1745,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
     });
-    resizeObserver.observe(container);
+    resizeObserver.observe(stage);
 
     // Reusable scratch vectors for 2D pin projection (zero per-frame heap churn)
     const projVec = new THREE.Vector3();
@@ -1746,6 +1776,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
         selectedUnit: curSelected,
         energyExcessGjT: curExcess,
         unitStatuses: curUnitStatuses,
+        fullViewport: curFullViewport,
       } = telemetryRef.current;
 
       // 1. Camera preset glide + OrbitControls
@@ -2007,8 +2038,10 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
       renderer.render(scene, camera);
 
       // 6. Project 4 Floating HTML Unit Pins without React re-renders
-      const width = container.clientWidth || 720;
-      const height = container.clientHeight || 460;
+      const width = stage.clientWidth || 720;
+      const height = stage.clientHeight || 460;
+      const yMin = curFullViewport ? 27 : 24;
+      const yMax = curFullViewport ? 69 : 88;
 
       for (const uid of UNIT_IDS) {
         projVec.copy(UNIT_ANCHORS[uid]).project(camera);
@@ -2020,7 +2053,7 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
         const rawY = (-projVec.y * 0.5 + 0.5) * 100;
         pinCoords[uid] = {
           xPct: clamp(rawX, 11, 89),
-          yPct: clamp(rawY, 24, 88),
+          yPct: clamp(rawY, yMin, yMax),
           visible: true,
         };
       }
@@ -2040,11 +2073,11 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
             if (Math.abs(dx) < minSepX && Math.abs(dy) < minSepY) {
               const pushY = (minSepY - Math.abs(dy)) * 0.52;
               if (dy >= 0) {
-                a.yPct = clamp(a.yPct - pushY, 24, 88);
-                b.yPct = clamp(b.yPct + pushY, 24, 88);
+                a.yPct = clamp(a.yPct - pushY, yMin, yMax);
+                b.yPct = clamp(b.yPct + pushY, yMin, yMax);
               } else {
-                a.yPct = clamp(a.yPct + pushY, 24, 88);
-                b.yPct = clamp(b.yPct - pushY, 24, 88);
+                a.yPct = clamp(a.yPct + pushY, yMin, yMax);
+                b.yPct = clamp(b.yPct - pushY, yMin, yMax);
               }
             }
           }
@@ -2298,347 +2331,300 @@ export const Kiln3DScene: React.FC<Kiln3DSceneProps> = ({
   return (
     <div
       ref={containerRef}
-      className={`scene-3d-wrap ${dockConfig && viewMode !== "2d" ? "scene-has-dock" : ""}`}
+      className={`scene-3d-wrap ${fullViewport ? "scene-full-viewport" : ""} ${dockConfig && viewMode !== "2d" && !hideBuiltInDock ? "scene-has-dock" : ""}`}
       style={{
         position: "relative",
         width: "100%",
         background: "#070b12",
-        borderRadius: 9,
+        borderRadius: fullViewport ? 12 : 9,
         border: "1px solid #1e2b3e",
         overflow: "hidden",
         userSelect: "none",
       }}
     >
-      <canvas
-        ref={canvasRef}
-        aria-label="Interactive 3D Cement Plant Pyroprocessing Digital Twin"
-        style={{ width: "100%", height: "100%", display: "block", cursor: "grab" }}
-      />
+      {/* Top HUD Slot + Camera Toolbar */}
+      <div className={fullViewport ? "scene-hud-top-band" : "scene-3d-toolbar-band"}>
+        {topHud && <div className="hud-top-left">{topHud}</div>}
 
-      {/* Camera Presets & Controls Toolbar */}
-      <div
-        className="scene-3d-toolbar"
-        style={{
-          position: "absolute",
-          top: 9,
-          left: 10,
-          right: 10,
-          zIndex: 30,
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: 6,
-          flexWrap: "wrap",
-          pointerEvents: "none",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", pointerEvents: "auto" }}>
-          {CAMERA_PRESETS.map((preset) => {
-            const active = viewMode === "3d" && activePreset === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => {
-                  if (viewMode === "2d" && onToggleViewMode) onToggleViewMode();
-                  startCameraGlide(preset, preset.id);
-                }}
-                className="mono"
-                style={{
-                  background: active ? "rgba(56, 189, 248, 0.22)" : "rgba(11, 18, 30, 0.86)",
-                  color: active ? "#e0f2fe" : "#94a3b8",
-                  border: active ? "1px solid rgba(56, 189, 248, 0.72)" : "1px solid #26364d",
-                  borderRadius: 6,
-                  padding: "4px 8px",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  backdropFilter: "blur(6px)",
-                }}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", pointerEvents: "auto" }}>
-          {onToggleViewMode && (
-            <button
-              type="button"
-              onClick={onToggleViewMode}
-              className="mono"
-              style={{
-                background: viewMode === "2d" ? "rgba(56, 189, 248, 0.22)" : "rgba(11, 18, 30, 0.86)",
-                color: viewMode === "2d" ? "#e0f2fe" : "#cbd5e1",
-                border: viewMode === "2d" ? "1px solid rgba(56, 189, 248, 0.72)" : "1px solid #26364d",
-                borderRadius: 6,
-                padding: "4px 9px",
-                fontSize: 11,
-                fontWeight: 600,
-                cursor: "pointer",
-                backdropFilter: "blur(6px)",
-              }}
-            >
-              {viewMode === "2d" ? "3D View" : "2D Synoptic"}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setAutoOrbit((prev) => !prev)}
-            aria-pressed={autoOrbit}
-            className="mono"
-            style={{
-              background: autoOrbit ? "rgba(16, 185, 129, 0.2)" : "rgba(11, 18, 30, 0.86)",
-              color: autoOrbit ? "#6ee7b7" : "#94a3b8",
-              border: autoOrbit ? "1px solid rgba(16, 185, 129, 0.65)" : "1px solid #26364d",
-              borderRadius: 6,
-              padding: "4px 9px",
-              fontSize: 11,
-              fontWeight: 600,
-              cursor: "pointer",
-              backdropFilter: "blur(6px)",
-            }}
-          >
-            {autoOrbit ? "Orbit: ON" : "Orbit"}
-          </button>
-
-          <span
-            className="mono scene-hint-desktop"
-            style={{
-              background: "rgba(9, 14, 24, 0.82)",
-              color: "#8b9bb4",
-              border: "1px solid #1e2b3e",
-              borderRadius: 6,
-              padding: "4px 8px",
-              fontSize: 10.5,
-              backdropFilter: "blur(6px)",
-            }}
-          >
-            Click unit to inspect &amp; adapt
-          </span>
-        </div>
-      </div>
-
-      {/* 2D Synoptic Overlay Mode */}
-      {viewMode === "2d" && (
-        <div className="scene-2d-overlay">
-          <SynopticFlow state={state} proposed={proposed} otPackets={otPackets} />
-        </div>
-      )}
-
-      {/* Compact Projected Floating Unit Pins */}
-      {viewMode !== "2d" && (
-        <>
-          <button
-            ref={(el) => {
-              pinRefs.current["PREHEATER-C2-C4"] = el;
-            }}
-            type="button"
-            onClick={() => handleSelectUnitAndFocus("PREHEATER-C2-C4")}
-            className="scene-pin"
-            style={pinCardStyle(
-              "PREHEATER-C2-C4",
-              unitStatuses?.["PREHEATER-C2-C4"]?.level === "alert",
-              unitStatuses?.["PREHEATER-C2-C4"]?.level === "warn",
-            )}
-          >
-            <div className="mono pin-head-row" style={{ color: "#7dd3fc" }}>
-              <span>1. Preheater</span>
-              {statusTagBadge(
-                "PREHEATER-C2-C4",
-                unitStatuses?.["PREHEATER-C2-C4"]?.badge,
-                unitStatuses?.["PREHEATER-C2-C4"]?.level,
-              )}
-            </div>
-            <div className="mono pin-sub-row">
-              Feed{" "}
-              <strong style={{ color: "#e2e8f0" }}>
-                {fmtActuator(state.actuators.kiln_feed_tph, proposed.kiln_feed_tph, "t/h", 0)}
-              </strong>{" "}
-              · C4A <span style={{ color: "#fdba74" }}>{state.c4a_outlet_temp_c.toFixed(0)}°</span>
-            </div>
-          </button>
-
-          <button
-            ref={(el) => {
-              pinRefs.current["CALCINER-01"] = el;
-            }}
-            type="button"
-            onClick={() => handleSelectUnitAndFocus("CALCINER-01")}
-            className="scene-pin"
-            style={pinCardStyle(
-              "CALCINER-01",
-              pinSummary.draftHigh || unitStatuses?.["CALCINER-01"]?.level === "alert",
-              unitStatuses?.["CALCINER-01"]?.level === "warn" || state.kiln_hood_draft_pa > -180,
-            )}
-          >
-            <div className="mono pin-head-row" style={{ color: "#fbbf24" }}>
-              <span>2. Calciner</span>
-              {statusTagBadge(
-                "CALCINER-01",
-                unitStatuses?.["CALCINER-01"]?.badge,
-                unitStatuses?.["CALCINER-01"]?.level,
-              )}
-            </div>
-            <div className="mono pin-sub-row">
-              Coal{" "}
-              <strong style={{ color: "#e2e8f0" }}>
-                {fmtActuator(state.actuators.calciner_coal_tph, proposed.calciner_coal_tph, "t/h", 1)}
-              </strong>
-            </div>
-            {typeof projectedThermalGjT === "number" && Number.isFinite(projectedThermalGjT) && (
-              <div className="mono pin-sub-row" style={{ color: "#6ee7b7" }}>
-                Heat {projectedThermalGjT.toFixed(2)} GJ/t
-              </div>
-            )}
-          </button>
-
-          <button
-            ref={(el) => {
-              pinRefs.current["KILN-01"] = el;
-            }}
-            type="button"
-            onClick={() => handleSelectUnitAndFocus("KILN-01")}
-            className="scene-pin"
-            style={pinCardStyle(
-              "KILN-01",
-              pinSummary.isLocked || unitStatuses?.["KILN-01"]?.level === "alert",
-              unitStatuses?.["KILN-01"]?.level === "warn",
-            )}
-          >
-            <div className="mono pin-head-row" style={{ color: "#fb923c" }}>
-              <span>3. Kiln</span>
-              {pinSummary.isLocked
-                ? statusTagBadge("KILN-01", "LOCKED", "alert")
-                : statusTagBadge(
-                    "KILN-01",
-                    unitStatuses?.["KILN-01"]?.badge,
-                    unitStatuses?.["KILN-01"]?.level,
-                  )}
-            </div>
-            <div className="mono pin-sub-row">
-              Inlet <strong style={{ color: "#fdba74" }}>{state.kiln_inlet_temp_c.toFixed(0)}°</strong> ·{" "}
-              {state.kiln_drive_amps.toFixed(0)} A
-            </div>
-          </button>
-
-          <button
-            ref={(el) => {
-              pinRefs.current["COOLER-ORC-01"] = el;
-            }}
-            type="button"
-            onClick={() => handleSelectUnitAndFocus("COOLER-ORC-01")}
-            className="scene-pin"
-            style={pinCardStyle(
-              "COOLER-ORC-01",
-              pinSummary.secFrozen ||
-                pinSummary.freeLimeBad ||
-                unitStatuses?.["COOLER-ORC-01"]?.level === "alert",
-              unitStatuses?.["COOLER-ORC-01"]?.level === "warn",
-            )}
-          >
-            <div className="mono pin-head-row" style={{ color: "#34d399" }}>
-              <span>4. Cooler</span>
-              {pinSummary.secFrozen
-                ? statusTagBadge("COOLER-ORC-01", "FROZEN", "alert")
-                : statusTagBadge(
-                    "COOLER-ORC-01",
-                    unitStatuses?.["COOLER-ORC-01"]?.badge,
-                    unitStatuses?.["COOLER-ORC-01"]?.level,
-                  )}
-            </div>
-            <div className="mono pin-sub-row">
-              f-CaO{" "}
-              <strong style={{ color: pinSummary.freeLimeBad ? "#f87171" : "#6ee7b7" }}>
-                {state.free_lime_pct === 0 ||
-                otPackets.some((p) => p.semantic_id === "free_lime_pct" && p.status === "DROPOUT")
-                  ? "—"
-                  : `${state.free_lime_pct.toFixed(2)}%`}
-              </strong>{" "}
-              · Hot {state.secondary_air_temp_c.toFixed(0)}°
-            </div>
-          </button>
-        </>
-      )}
-
-      {/* On-Scene Quick-Adapt Overlay Dock */}
-      {dockConfig && viewMode !== "2d" && (
-        <div className="scene-adapt-dock" role="region" aria-label="On-scene actuator adapt controls">
-          <div className="scene-adapt-head">
-            <div className="scene-adapt-title-row">
-              <strong className="mono">{dockConfig.title}</strong>
-              {dockConfig.metrics.map((m) => (
-                <span key={m} className="scene-dock-chip mono num">
-                  {m}
-                </span>
-              ))}
-              <span className={`scene-dock-guard mono ${guardrailOk ? "ok" : "bad"}`}>
-                {guardrailOk ? "7/7 SAFE" : "BLOCKED"}
-              </span>
-            </div>
-            <div className="scene-adapt-actions">
-              {onResetToAi && (
-                <button
-                  type="button"
-                  className="scene-dock-btn primary"
-                  onClick={onResetToAi}
-                >
-                  AI Target
-                </button>
-              )}
-              {onResetToCurrent && (
-                <button
-                  type="button"
-                  className="scene-dock-btn"
-                  onClick={onResetToCurrent}
-                >
-                  Baseline
-                </button>
-              )}
-              {onSelectUnit && (
-                <button
-                  type="button"
-                  className="scene-dock-btn"
-                  aria-label="Close unit overlay"
-                  onClick={() => {
-                    onSelectUnit("");
-                    startCameraGlide(CAMERA_PRESETS[0], "full");
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="scene-adapt-sliders">
-            {dockConfig.sliders.map((sl) => {
-              const delta = sl.val - sl.cur;
-              const changed = Math.abs(delta) >= 0.05;
+        <div className="hud-toolbar-right">
+          <div className="hud-camera-pills">
+            {CAMERA_PRESETS.map((preset) => {
+              const active = viewMode === "3d" && activePreset === preset.id;
               return (
-                <label key={sl.key} className="scene-dock-slider">
-                  <span className="scene-dock-slider-meta mono num">
-                    <span>{sl.label}</span>
-                    <strong style={{ color: changed ? "#38bdf8" : "#e2e8f0" }}>
-                      {sl.cur.toFixed(1)}
-                      {changed ? ` → ${sl.val.toFixed(1)}` : ""} {sl.unit}
-                    </strong>
-                  </span>
-                  <input
-                    type="range"
-                    min={sl.min}
-                    max={sl.max}
-                    step={sl.step}
-                    value={sl.val}
-                    aria-label={`Scene adapt ${sl.label}`}
-                    onChange={(e) => onSliderChange?.(sl.key, parseFloat(e.target.value))}
-                  />
-                </label>
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    if (viewMode === "2d" && onToggleViewMode) onToggleViewMode();
+                    startCameraGlide(preset, preset.id);
+                  }}
+                  className={`hud-ctrl-btn mono ${active ? "active" : ""}`}
+                >
+                  {preset.label}
+                </button>
               );
             })}
           </div>
+
+          <div className="hud-tool-actions">
+            {extraToolbarControls}
+            {onToggleViewMode && (
+              <button
+                type="button"
+                onClick={onToggleViewMode}
+                className={`hud-ctrl-btn mono ${viewMode === "2d" ? "active" : ""}`}
+              >
+                {viewMode === "2d" ? "3D View" : "2D Flow"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAutoOrbit((prev) => !prev)}
+              aria-pressed={autoOrbit}
+              className={`hud-ctrl-btn mono ${autoOrbit ? "orbit-on" : ""}`}
+            >
+              {autoOrbit ? "Orbit ON" : "Orbit"}
+            </button>
+          </div>
         </div>
+      </div>
+
+      {/* Interactive WebGL Stage + Projected Pins + 2D Synoptic Overlay */}
+      <div ref={stageRef} className="scene-canvas-stage">
+        <canvas
+          ref={canvasRef}
+          aria-label="Interactive 3D Cement Plant Pyroprocessing Digital Twin"
+          style={{ width: "100%", height: "100%", display: "block", cursor: "grab" }}
+        />
+
+        {viewMode === "2d" && (
+          <div className="scene-2d-overlay">
+            <SynopticFlow state={state} proposed={proposed} otPackets={otPackets} />
+          </div>
+        )}
+
+        {/* Compact Projected Floating Unit Pins */}
+        {viewMode !== "2d" && (
+          <>
+            <button
+              ref={(el) => {
+                pinRefs.current["PREHEATER-C2-C4"] = el;
+              }}
+              type="button"
+              onClick={() => handleSelectUnitAndFocus("PREHEATER-C2-C4")}
+              className="scene-pin"
+              style={pinCardStyle(
+                "PREHEATER-C2-C4",
+                unitStatuses?.["PREHEATER-C2-C4"]?.level === "alert",
+                unitStatuses?.["PREHEATER-C2-C4"]?.level === "warn",
+              )}
+            >
+              <div className="mono pin-head-row" style={{ color: "#7dd3fc" }}>
+                <span>1. Preheater</span>
+                {statusTagBadge(
+                  "PREHEATER-C2-C4",
+                  unitStatuses?.["PREHEATER-C2-C4"]?.badge,
+                  unitStatuses?.["PREHEATER-C2-C4"]?.level,
+                )}
+              </div>
+              <div className="mono pin-sub-row">
+                Feed{" "}
+                <strong style={{ color: "#e2e8f0" }}>
+                  {fmtActuator(state.actuators.kiln_feed_tph, proposed.kiln_feed_tph, "t/h", 0)}
+                </strong>{" "}
+                · C4A <span style={{ color: "#fdba74" }}>{state.c4a_outlet_temp_c.toFixed(0)}°</span>
+              </div>
+            </button>
+
+            <button
+              ref={(el) => {
+                pinRefs.current["CALCINER-01"] = el;
+              }}
+              type="button"
+              onClick={() => handleSelectUnitAndFocus("CALCINER-01")}
+              className="scene-pin"
+              style={pinCardStyle(
+                "CALCINER-01",
+                pinSummary.draftHigh || unitStatuses?.["CALCINER-01"]?.level === "alert",
+                unitStatuses?.["CALCINER-01"]?.level === "warn" || state.kiln_hood_draft_pa > -180,
+              )}
+            >
+              <div className="mono pin-head-row" style={{ color: "#fbbf24" }}>
+                <span>2. Calciner</span>
+                {statusTagBadge(
+                  "CALCINER-01",
+                  unitStatuses?.["CALCINER-01"]?.badge,
+                  unitStatuses?.["CALCINER-01"]?.level,
+                )}
+              </div>
+              <div className="mono pin-sub-row">
+                Coal{" "}
+                <strong style={{ color: "#e2e8f0" }}>
+                  {fmtActuator(state.actuators.calciner_coal_tph, proposed.calciner_coal_tph, "t/h", 1)}
+                </strong>
+              </div>
+              {typeof projectedThermalGjT === "number" && Number.isFinite(projectedThermalGjT) && (
+                <div className="mono pin-sub-row" style={{ color: "#6ee7b7" }}>
+                  Heat {projectedThermalGjT.toFixed(2)} GJ/t
+                </div>
+              )}
+            </button>
+
+            <button
+              ref={(el) => {
+                pinRefs.current["KILN-01"] = el;
+              }}
+              type="button"
+              onClick={() => handleSelectUnitAndFocus("KILN-01")}
+              className="scene-pin"
+              style={pinCardStyle(
+                "KILN-01",
+                pinSummary.isLocked || unitStatuses?.["KILN-01"]?.level === "alert",
+                unitStatuses?.["KILN-01"]?.level === "warn",
+              )}
+            >
+              <div className="mono pin-head-row" style={{ color: "#fb923c" }}>
+                <span>3. Kiln</span>
+                {pinSummary.isLocked
+                  ? statusTagBadge("KILN-01", "LOCKED", "alert")
+                  : statusTagBadge(
+                      "KILN-01",
+                      unitStatuses?.["KILN-01"]?.badge,
+                      unitStatuses?.["KILN-01"]?.level,
+                    )}
+              </div>
+              <div className="mono pin-sub-row">
+                Inlet <strong style={{ color: "#fdba74" }}>{state.kiln_inlet_temp_c.toFixed(0)}°</strong> ·{" "}
+                {state.kiln_drive_amps.toFixed(0)} A
+              </div>
+            </button>
+
+            <button
+              ref={(el) => {
+                pinRefs.current["COOLER-ORC-01"] = el;
+              }}
+              type="button"
+              onClick={() => handleSelectUnitAndFocus("COOLER-ORC-01")}
+              className="scene-pin"
+              style={pinCardStyle(
+                "COOLER-ORC-01",
+                pinSummary.secFrozen ||
+                  pinSummary.freeLimeBad ||
+                  unitStatuses?.["COOLER-ORC-01"]?.level === "alert",
+                unitStatuses?.["COOLER-ORC-01"]?.level === "warn",
+              )}
+            >
+              <div className="mono pin-head-row" style={{ color: "#34d399" }}>
+                <span>4. Cooler</span>
+                {pinSummary.secFrozen
+                  ? statusTagBadge("COOLER-ORC-01", "FROZEN", "alert")
+                  : statusTagBadge(
+                      "COOLER-ORC-01",
+                      unitStatuses?.["COOLER-ORC-01"]?.badge,
+                      unitStatuses?.["COOLER-ORC-01"]?.level,
+                    )}
+              </div>
+              <div className="mono pin-sub-row">
+                f-CaO{" "}
+                <strong style={{ color: pinSummary.freeLimeBad ? "#f87171" : "#6ee7b7" }}>
+                  {state.free_lime_pct === 0 ||
+                  otPackets.some((p) => p.semantic_id === "free_lime_pct" && p.status === "DROPOUT")
+                    ? "—"
+                    : `${state.free_lime_pct.toFixed(2)}%`}
+                </strong>{" "}
+                · Hot {state.secondary_air_temp_c.toFixed(0)}°
+              </div>
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Floating Glass Drawer (Trends, Impact & Q&A inside 3D view) */}
+      {overlayDrawer}
+
+      {/* Unified Bottom Spatial Command HUD OR Legacy Built-In Dock */}
+      {bottomHud ? (
+        <div className="hud-bottom-dock">{bottomHud}</div>
+      ) : (
+        dockConfig &&
+        !hideBuiltInDock &&
+        viewMode !== "2d" && (
+          <div className="scene-adapt-dock" role="region" aria-label="On-scene actuator adapt controls">
+            <div className="scene-adapt-head">
+              <div className="scene-adapt-title-row">
+                <strong className="mono">{dockConfig.title}</strong>
+                {dockConfig.metrics.map((m) => (
+                  <span key={m} className="scene-dock-chip mono num">
+                    {m}
+                  </span>
+                ))}
+                <span className={`scene-dock-guard mono ${guardrailOk ? "ok" : "bad"}`}>
+                  {guardrailOk ? "7/7 SAFE" : "BLOCKED"}
+                </span>
+              </div>
+              <div className="scene-adapt-actions">
+                {onResetToAi && (
+                  <button
+                    type="button"
+                    className="scene-dock-btn primary"
+                    onClick={onResetToAi}
+                  >
+                    AI Target
+                  </button>
+                )}
+                {onResetToCurrent && (
+                  <button
+                    type="button"
+                    className="scene-dock-btn"
+                    onClick={onResetToCurrent}
+                  >
+                    Baseline
+                  </button>
+                )}
+                {onSelectUnit && (
+                  <button
+                    type="button"
+                    className="scene-dock-btn"
+                    aria-label="Close unit overlay"
+                    onClick={() => {
+                      onSelectUnit("");
+                      startCameraGlide(CAMERA_PRESETS[0], "full");
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="scene-adapt-sliders">
+              {dockConfig.sliders.map((sl) => {
+                const delta = sl.val - sl.cur;
+                const changed = Math.abs(delta) >= 0.05;
+                return (
+                  <label key={sl.key} className="scene-dock-slider">
+                    <span className="scene-dock-slider-meta mono num">
+                      <span>{sl.label}</span>
+                      <strong style={{ color: changed ? "#38bdf8" : "#e2e8f0" }}>
+                        {sl.cur.toFixed(1)}
+                        {changed ? ` → ${sl.val.toFixed(1)}` : ""} {sl.unit}
+                      </strong>
+                    </span>
+                    <input
+                      type="range"
+                      min={sl.min}
+                      max={sl.max}
+                      step={sl.step}
+                      value={sl.val}
+                      aria-label={`Scene adapt ${sl.label}`}
+                      onChange={(e) => onSliderChange?.(sl.key, parseFloat(e.target.value))}
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )
       )}
     </div>
   );

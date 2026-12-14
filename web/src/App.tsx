@@ -379,9 +379,9 @@ export const App: React.FC = () => {
   };
 
   const navTabs: Array<{ id: MainTabId; label: string }> = [
-    { id: "investigation", label: "3D Plant Studio" },
+    { id: "investigation", label: "3D Twin" },
     { id: "reliability", label: "Reliability" },
-    { id: "feeds", label: "Data & Live Feeds" },
+    { id: "feeds", label: "Data & Feeds" },
   ];
 
   const feedSubTabs: Array<{ id: FeedsSubTabId; label: string }> = [
@@ -391,23 +391,18 @@ export const App: React.FC = () => {
   ];
 
   return (
-    <div className="app-shell">
-      {/* Top Utility Bar */}
-      <header className="top-utility-bar">
+    <div className={`app-shell ${activeTab === "investigation" ? "app-shell-spatial" : ""}`}>
+      {/* Slim Top Utility Bar */}
+      <header className={`top-utility-bar ${activeTab === "investigation" ? "top-bar-compact" : ""}`}>
         <div className="brand-block">
           <div className="brand-mark" aria-hidden="true">
             KP
           </div>
-          <div>
-            <div className="brand-row">
-              <span className="brand-name">KilnPilot</span>
-              <span className="replay-badge">
-                Simulation Replay
-              </span>
-            </div>
-            <div className="brand-subtitle">
-              Cement Kiln Energy Copilot
-            </div>
+          <div className="brand-row">
+            <span className="brand-name">KilnPilot</span>
+            <span className="replay-badge">
+              Simulation Replay
+            </span>
           </div>
         </div>
 
