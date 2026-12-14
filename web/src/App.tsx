@@ -241,6 +241,34 @@ export const App: React.FC = () => {
     setIsCustomWhatIf(false);
   };
 
+  const handleResetToCurrent = async () => {
+    if (!data) return;
+    const base = data.state?.actuators ?? FALLBACK_ACTUATORS;
+    setDraftActuators(base);
+    setIsCustomWhatIf(true);
+    simAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    simAbortRef.current = ctrl;
+    try {
+      const res = await fetch("/api/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actuators: base }),
+        signal: ctrl.signal,
+      });
+      if (res.ok) {
+        const preview = (await res.json()) as {
+          verification?: VerificationResult;
+        };
+        if (preview.verification) {
+          setLiveVer(preview.verification);
+        }
+      }
+    } catch {
+      // Ignore abort / offline preview errors cleanly
+    }
+  };
+
   const handleApprove = async () => {
     setBusy(true);
     try {
@@ -351,8 +379,8 @@ export const App: React.FC = () => {
   };
 
   const navTabs: Array<{ id: MainTabId; label: string }> = [
-    { id: "investigation", label: "Investigation" },
-    { id: "reliability", label: "Reliability & Evaluation" },
+    { id: "investigation", label: "3D Plant Studio" },
+    { id: "reliability", label: "Reliability" },
     { id: "feeds", label: "Data & Live Feeds" },
   ];
 
@@ -374,11 +402,11 @@ export const App: React.FC = () => {
             <div className="brand-row">
               <span className="brand-name">KilnPilot</span>
               <span className="replay-badge">
-                Historical SCADA Replay — Simulation Only
+                Simulation Replay
               </span>
             </div>
             <div className="brand-subtitle">
-              Pyroprocessing Energy &amp; Diagnostic Engineering Copilot
+              Cement Kiln Energy Copilot
             </div>
           </div>
         </div>
@@ -464,6 +492,7 @@ export const App: React.FC = () => {
               onStepReplay={handleStepReplay}
               onSliderChange={handleSliderChange}
               onResetToAi={handleResetToAi}
+              onResetToCurrent={() => void handleResetToCurrent()}
               onApprove={handleApprove}
               onReject={handleReject}
               onAsk={handleAsk}

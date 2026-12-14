@@ -14,7 +14,7 @@
 ![10 Data Sources](https://img.shields.io/badge/Data_Lineage-10_Cataloged_Sources-10b981?style=flat-square)
 [![Live Demo](https://img.shields.io/badge/Live_Demo-kiln.martin--agent.win-10b981?style=flat-square)](https://kiln.martin-agent.win)
 
-![KilnPilot Executive B2B Investigation Overview](docs/control-room-preview.png)
+![KilnPilot Interactive 3D Plant Studio](docs/control-room-preview.png)
 
 ---
 
@@ -85,15 +85,13 @@ KilnPilot separates **diagnosis**, **retrieval**, **trade-off ranking**, and **d
 
 ---
 
-## Guided 5-Step Executive Workflow (Default Incident: Thermal Energy Drift Row `#56,850`)
+## Interactive 3D Plant Studio (Default Incident: Thermal Energy Drift Row `#56,850`)
 
-Built around one concrete industrial question: *"A cement kiln consumes more energy while production output remains stable. Why?"* — designed for executive triage inside 60–90 seconds, with an optional collapsible **`3D Plant Twin`** view (`Kiln3DScene` + `SynopticFlow`):
+Built directly around one concrete industrial question: *"Why is the kiln burning +12.5% more energy while clinker output stays steady?"* — with an always-visible interactive Three.js 3D kiln centerpiece ([`web/src/Kiln3DScene.tsx`](web/src/Kiln3DScene.tsx)) paired with deterministic anomaly detection and live counterfactual adaptation ([`web/src/InvestigationWorkspace.tsx`](web/src/InvestigationWorkspace.tsx)):
 
-1. **Step 1 · Overview:** Shows real calculated thermal intensity (`3.4773 GJ/t` from `std_coal_kgce_t × 0.0293076`) vs. pure-Python `Hist-GBDT` expectation (`3.0913 ± 0.2313 GJ/t`), `+0.386 GJ/t` (`+12.49%`) deviation while clinker output held steady (`244.55 t/h`, `+0.31%` delta from `381.5 t/h` meal feed), yielding `€519.18/h` excess fuel exposure (`€4.15M/yr` at `8,000 h/yr`) and `8.93 t CO₂/h` excess emissions — each badged **`Measured`**, **`Calculated`**, or **`Simulated`**.
-2. **Step 2 · Detect:** Synchronized 6-hour SVG time-series plots actual `GJ/t` vs. `Hist-GBDT` expected baseline + `±PI80` uncertainty band with onset annotation alongside stable clinker throughput, calciner coal firing, and Stage-4A temperature, plus an Early-vs-Late **`Measured`** sensor delta table.
-3. **Step 3 · Diagnose:** Shows the deterministic diagnostic pipeline (`OT Telemetry -> Hist-GBDT Anomaly -> Cross-Sensor Attribution -> 7-Rule Safety Gate`), calibrated confidence (`78%`) and evidence completeness (`80%`), physical root causes (calciner coal surge `+25.6%`, C4A cooling `-31.4 °C`, drive torque drop `-96.3 A`, hood draft shift `+47.5 Pa`), and **explicit missing-instrument disclosures** (no calciner exit O₂/CO analyzer, tertiary air damper feedback, kiln shell IR scanner, or burnability assay in archive).
-4. **Step 4 · Recommend:** Presents prioritized setpoint actions (verified calciner coal trim `18.51 -> 17.86 t/h` + ID fan adjustment), physical field checks, live What-If replay tuning, and all 7 deterministic guardrails before **`Approve & Apply to Replay`**.
-5. **Step 5 · Impact:** Separates **Before (`Calculated`)** vs. **After (`Simulated`)** energy, electricity, net cost, and CO₂ under explicit parameters (`pulv_coal_lhv_gj_t = 24.5 GJ/t`, `€5.50/GJ`, `0.0946 t CO₂/GJ`, `€65/t ETS`, `8,000 h/yr`, live EPEX spot power) plus an interactive **Simulated Sensitivity Explorer**.
+- **4 Visual KPI Gauges:** Thermal Energy (`3.48 GJ/t` vs. `3.09 GJ/t` Hist-GBDT baseline, `+12.5%`, live adapted `→ 3.41 GJ/t`), Clinker Output (`245 t/h Steady`), Cost Savings/Exposure (`€519/h` excess → live adapted **`-€90/h`**, `€720k/yr` at `8,000 h/yr` & live EPEX spot power), and CO₂ Avoidance (`8.93 t/h` excess → live adapted **`-1.51 t/h`**), strictly badged **`Calculated`** or **`Simulated`**.
+- **Detect & Adapt Directly in 3D:** Severity-colored floor pads, a live Calciner thermal-excess ring (shifting crimson → emerald as coal firing adapts), compact unit pins, and an **On-Scene Quick-Adapt Dock** at the bottom of the 3D viewport synchronized with right-hand Anomaly Zone Chips (`Calciner Coal +26% ↑`, `Stage-4A -5% ↓`, `Hood Draft +18% ↑`, `Kiln Drive -12% ↓`), a collapsible missing-instrument alert (`⚠ 4 unmeasured / missing inputs`), compact 7-rule guardrail strip (`IL-01..IL-07`), and `Approve & Apply to Replay`.
+- **Synchronized 6h Timeline & Counterfactual Sensitivity:** Interactive SVG detection charts plot 6-hour thermal intensity against Clinker Output + Calciner Coal + Stage-4A Temp alongside live Before/After bars and `Hours/yr`, `Fuel €/GJ`, and `ETS €/t` sensitivity sliders.
 
 ### Reliability & Evaluation Suite (`GET /api/evaluation`)
 

@@ -362,10 +362,10 @@ export const ReliabilityPanel: React.FC<ReliabilityPanelProps> = ({
       const payload = (await res.json()) as EvaluationPayload;
       if (!mountedRef.current) return;
       setEvaluation(payload);
-      // Expand any failing case, or first case by default
+      // Collapse passing cases by default so results scan visually in 1 screen; expand any failure
       const initialExpand: Record<string, boolean> = {};
-      (payload.cases ?? []).forEach((c, idx) => {
-        if (!c.passed || idx === 0) {
+      (payload.cases ?? []).forEach((c) => {
+        if (!c.passed) {
           initialExpand[c.case_id] = true;
         }
       });
@@ -419,12 +419,11 @@ export const ReliabilityPanel: React.FC<ReliabilityPanelProps> = ({
       <section className="panel" aria-label="Automated reliability and evaluation suite">
         <div className="panel-head">
           <div>
-            <h1 className="exec-headline" style={{ fontSize: 20 }}>
-              Reliability &amp; Evaluation Suite
+            <h1 className="exec-headline" style={{ fontSize: 19 }}>
+              Reliability &amp; Evaluation
             </h1>
             <p className="panel-sub">
-              Live executable verification of anomaly detection, sensor-fault lockout, conflicting
-              evidence handling, unknown incident caution, and counterfactual guardrail safety.
+              Live 5-case verification across real SCADA anomalies, missing sensors, conflicts, and unknown incidents.
             </p>
           </div>
           <button
@@ -720,33 +719,53 @@ export const ReliabilityPanel: React.FC<ReliabilityPanelProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {benchmarkRows.map((row) => (
-                    <tr
-                      key={row.model}
-                      className={row.isWinner ? "row-highlight" : undefined}
-                    >
-                      <td>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                          <strong className="mono">{row.model}</strong>
-                          {row.isWinner && (
-                            <span className="status-pill status-teal">SELECTED</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="num mono">{fmtMetric(row.mae)}</td>
-                      <td className="num mono">{fmtMetric(row.rmse)}</td>
-                      <td className="num mono">
-                        <span className={r2StatusClass(row.r2)}>
-                          {row.r2 !== null ? row.r2.toFixed(3) : "—"}
-                        </span>
-                      </td>
-                      <td className="num mono">
-                        {row.pi80 !== null ? `±${fmtMetric(row.pi80)}` : "—"}
-                      </td>
-                      <td className="num mono">{fmtCoverage(row.pi80Coverage)}</td>
-                      <td className="cell-wrap">{row.note || "—"}</td>
-                    </tr>
-                  ))}
+                  {(() => {
+                    const maxMae = Math.max(
+                      0.01,
+                      ...benchmarkRows.map((b) => (b.mae !== null ? b.mae : 0)),
+                    );
+                    return benchmarkRows.map((row) => {
+                      const maePct =
+                        row.mae !== null ? Math.round((row.mae / maxMae) * 100) : 0;
+                      return (
+                        <tr
+                          key={row.model}
+                          className={row.isWinner ? "row-highlight" : undefined}
+                        >
+                          <td>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <strong className="mono">{row.model}</strong>
+                              {row.isWinner && (
+                                <span className="status-pill status-teal">SELECTED</span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="num mono">
+                            <div className="mae-cell-bar">
+                              <span>{fmtMetric(row.mae)}</span>
+                              <span className="mae-bar-track" aria-hidden="true">
+                                <span
+                                  className={`mae-bar-fill ${row.isWinner ? "best" : ""}`}
+                                  style={{ width: `${maePct}%` }}
+                                />
+                              </span>
+                            </div>
+                          </td>
+                          <td className="num mono">{fmtMetric(row.rmse)}</td>
+                          <td className="num mono">
+                            <span className={r2StatusClass(row.r2)}>
+                              {row.r2 !== null ? row.r2.toFixed(3) : "—"}
+                            </span>
+                          </td>
+                          <td className="num mono">
+                            {row.pi80 !== null ? `±${fmtMetric(row.pi80)}` : "—"}
+                          </td>
+                          <td className="num mono">{fmtCoverage(row.pi80Coverage)}</td>
+                          <td className="cell-wrap">{row.note || "—"}</td>
+                        </tr>
+                      );
+                    });
+                  })()}
                 </tbody>
               </table>
             </div>
