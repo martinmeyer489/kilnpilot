@@ -253,8 +253,20 @@ def simulate_empirical_trajectory(
     return traj
 
 
-# 4 Genuine Recorded Factory Episodes inside the 80,882-row 2024 SCADA CSV Archive
+# 5 Genuine Recorded Factory Episodes inside the 80,882-row 2024 SCADA CSV Archive
 REAL_SCENARIO_EPISODES: dict[str, dict[str, Any]] = {
+    "real_energy_drift_56850": {
+        "id": "real_energy_drift_56850",
+        "scada_row_idx": 56850,
+        "title": "2024-04-25 07:27 (Row #56,850) — Real Thermal Energy Drift (3.48 GJ/t)",
+        "badge": "REAL THERMAL DRIFT",
+        "market_cursor_override": "mid",
+        "summary": (
+            "Actual 6-hour thermal energy excess at steady ~382 t/h meal feed: specific standard coal surged "
+            "to 118.65 kgce/t (3.477 GJ/t, +0.39 GJ/t above Hist-GBDT baseline) as calciner coal jumped +23%, "
+            "C4A cooled -28 °C, drive current fell -45 A, and hood draft rose +77 Pa."
+        ),
+    },
     "real_fcao_excursion_43894": {
         "id": "real_fcao_excursion_43894",
         "scada_row_idx": 43894,

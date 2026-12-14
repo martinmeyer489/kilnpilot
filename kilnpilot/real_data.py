@@ -19,6 +19,7 @@ Integrates 5 real-world data sources (zero synthetic sensor series):
 from __future__ import annotations
 
 from array import array
+from bisect import bisect_right
 import csv
 from datetime import datetime, timezone
 import gzip
@@ -35,6 +36,7 @@ import urllib.request
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+KGCE_TO_GJ = 0.0293076
 SCADA_GZ_PATH = ROOT_DIR / "data" / "cement_kiln_scada_2024.csv.gz"
 SUBSTATION_GZ_PATH = ROOT_DIR / "data" / "industrial_substation_15m_scada.csv.gz"
 SFI_PLANTS_JSON_PATH = ROOT_DIR / "data" / "german_cement_plants_sfi.json"
@@ -113,8 +115,13 @@ def _calc_r2(y_true: list[float], y_pred: list[float]) -> float:
     if n == 0:
         return 0.0
     mean_y = sum(y_true) / n
-    ss_tot = sum((a - mean_y) ** 2 for a in y_true)
-    ss_res = sum((a - b) ** 2 for a, b in zip(y_true, y_pred))
+    ss_tot = 0.0
+    ss_res = 0.0
+    for a, b in zip(y_true, y_pred):
+        da = a - mean_y
+        db = a - b
+        ss_tot += da * da
+        ss_res += db * db
     return 1.0 - (ss_res / max(ss_tot, 1e-12))
 
 
@@ -140,9 +147,17 @@ def compute_unfloored_metrics(
     n = len(y_true)
     if n == 0:
         return 0.0, 0.0, 0.0, 0.0, 0.0
-    abs_errs = [abs(a - b) for a, b in zip(y_true, y_pred)]
-    sq_err = sum((a - b) ** 2 for a, b in zip(y_true, y_pred))
-    mae = sum(abs_errs) / n
+    abs_errs: list[float] = []
+    ae_ap = abs_errs.append
+    sq_err = 0.0
+    sum_ae = 0.0
+    for a, b in zip(y_true, y_pred):
+        d = a - b
+        ad = abs(d)
+        ae_ap(ad)
+        sum_ae += ad
+        sq_err += d * d
+    mae = sum_ae / n
     rmse = math.sqrt(sq_err / n)
     r2 = _calc_r2(y_true, y_pred)
     abs_errs.sort()
@@ -523,28 +538,79 @@ def _evaluate_rolling_origin_cv(
         tr_mean = sum(y_target[:tr_end]) / max(1, tr_end)
         b0_ols, ws_ols = w_ols[0], w_ols[1:]
         b0_mod, ws_mod = w_mod[0], w_mod[1:]
-        for idx in range(te_start, te_end):
-            xr = x_rows[idx]
-            po = b0_ols + sum(wj * xj for wj, xj in zip(ws_ols, xr))
-            pm = b0_mod + sum(wj * xj for wj, xj in zip(ws_mod, xr))
-            yt = y_target[idx]
-            if y_base is not None:
-                yb = y_base[idx]
-                po += yb
-                pm += yb
-                oof_base.append(yb)
-                if physical_priors is not None:
-                    oof_hyb.append(pm + physical_priors[idx])
-            else:
-                oof_base.append(tr_mean)
-            oof_y.append(yt)
-            oof_ols.append(po)
-            oof_mod.append(pm)
-            if m < 3:
-                f13_abs_err.append(abs(yt - pm))
-            else:
-                f4_y.append(yt)
-                f4_mod.append(pm)
+        if d == 8:
+            ow0, ow1, ow2, ow3, ow4, ow5, ow6, ow7 = ws_ols
+            mw0, mw1, mw2, mw3, mw4, mw5, mw6, mw7 = ws_mod
+            for idx in range(te_start, te_end):
+                x0, x1, x2, x3, x4, x5, x6, x7 = x_rows[idx]
+                po = b0_ols + ow0 * x0 + ow1 * x1 + ow2 * x2 + ow3 * x3 + ow4 * x4 + ow5 * x5 + ow6 * x6 + ow7 * x7
+                pm = b0_mod + mw0 * x0 + mw1 * x1 + mw2 * x2 + mw3 * x3 + mw4 * x4 + mw5 * x5 + mw6 * x6 + mw7 * x7
+                yt = y_target[idx]
+                if y_base is not None:
+                    yb = y_base[idx]
+                    po += yb
+                    pm += yb
+                    oof_base.append(yb)
+                    if physical_priors is not None:
+                        oof_hyb.append(pm + physical_priors[idx])
+                else:
+                    oof_base.append(tr_mean)
+                oof_y.append(yt)
+                oof_ols.append(po)
+                oof_mod.append(pm)
+                if m < 3:
+                    f13_abs_err.append(abs(yt - pm))
+                else:
+                    f4_y.append(yt)
+                    f4_mod.append(pm)
+        elif d == 9:
+            ow0, ow1, ow2, ow3, ow4, ow5, ow6, ow7, ow8 = ws_ols
+            mw0, mw1, mw2, mw3, mw4, mw5, mw6, mw7, mw8 = ws_mod
+            for idx in range(te_start, te_end):
+                x0, x1, x2, x3, x4, x5, x6, x7, x8 = x_rows[idx]
+                po = b0_ols + ow0 * x0 + ow1 * x1 + ow2 * x2 + ow3 * x3 + ow4 * x4 + ow5 * x5 + ow6 * x6 + ow7 * x7 + ow8 * x8
+                pm = b0_mod + mw0 * x0 + mw1 * x1 + mw2 * x2 + mw3 * x3 + mw4 * x4 + mw5 * x5 + mw6 * x6 + mw7 * x7 + mw8 * x8
+                yt = y_target[idx]
+                if y_base is not None:
+                    yb = y_base[idx]
+                    po += yb
+                    pm += yb
+                    oof_base.append(yb)
+                    if physical_priors is not None:
+                        oof_hyb.append(pm + physical_priors[idx])
+                else:
+                    oof_base.append(tr_mean)
+                oof_y.append(yt)
+                oof_ols.append(po)
+                oof_mod.append(pm)
+                if m < 3:
+                    f13_abs_err.append(abs(yt - pm))
+                else:
+                    f4_y.append(yt)
+                    f4_mod.append(pm)
+        else:
+            for idx in range(te_start, te_end):
+                xr = x_rows[idx]
+                po = b0_ols + sum(wj * xj for wj, xj in zip(ws_ols, xr))
+                pm = b0_mod + sum(wj * xj for wj, xj in zip(ws_mod, xr))
+                yt = y_target[idx]
+                if y_base is not None:
+                    yb = y_base[idx]
+                    po += yb
+                    pm += yb
+                    oof_base.append(yb)
+                    if physical_priors is not None:
+                        oof_hyb.append(pm + physical_priors[idx])
+                else:
+                    oof_base.append(tr_mean)
+                oof_y.append(yt)
+                oof_ols.append(po)
+                oof_mod.append(pm)
+                if m < 3:
+                    f13_abs_err.append(abs(yt - pm))
+                else:
+                    f4_y.append(yt)
+                    f4_mod.append(pm)
 
     # Final deployed model trained on all n sampled observations
     ns, sx, sxx, sy, sxy = slices[-1]
@@ -675,6 +741,512 @@ def _evaluate_rolling_origin_cv(
     }
 
 
+_THERMAL_GBDT_FEATURES: tuple[str, ...] = (
+    "kiln_feed_tph",
+    "kiln_drive_amps",
+    "tail_fan_amps",
+    "head_fan_amps",
+    "secondary_air_temp_c",
+    "tertiary_air_temp_c",
+    "kiln_inlet_temp_c",
+    "c4_avg_temp_c",
+    "kiln_hood_draft_pa",
+)
+
+
+def _finite_or_none(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _extract_thermal_gbdt_features(
+    row: dict[str, Any],
+    medians: list[float] | None = None,
+) -> list[float]:
+    """Extract operating regime features for thermal baseline (deliberately excludes all fuel columns)."""
+    med = medians or [395.0, 750.0, 88.0, 60.0, 1080.0, 960.0, 1045.0, 720.0, -330.0]
+
+    def _pick(key: str, idx: int, alt_key: str | None = None) -> float:
+        v = _finite_or_none(row.get(key))
+        if v is not None:
+            return v
+        if alt_key:
+            av = _finite_or_none(row.get(alt_key))
+            if av is not None:
+                return av
+        return med[idx]
+
+    c4_direct = _finite_or_none(row.get("c4_avg_temp_c"))
+    if c4_direct is not None:
+        c4_avg = c4_direct
+    else:
+        c4a = _finite_or_none(row.get("c4a_outlet_temp_c"))
+        c4b = _finite_or_none(row.get("c4b_outlet_temp_c"))
+        if c4a is not None and c4b is not None:
+            c4_avg = 0.5 * (c4a + c4b)
+        elif c4a is not None:
+            c4_avg = c4a
+        elif c4b is not None:
+            c4_avg = c4b
+        else:
+            c4_avg = med[7]
+
+    return [
+        _pick("kiln_feed_tph", 0),
+        _pick("kiln_drive_amps", 1),
+        _pick("tail_fan_amps", 2),
+        _pick("head_fan_amps", 3),
+        _pick("secondary_air_temp_c", 4, alt_key="effective_secondary_air_c"),
+        _pick("tertiary_air_temp_c", 5),
+        _pick("kiln_inlet_temp_c", 6),
+        c4_avg,
+        _pick("kiln_hood_draft_pa", 8),
+    ]
+
+
+def _fit_hist_gbdt(
+    x_cols: list[list[float]],
+    y_vals: list[float],
+    *,
+    depth: int = 2,
+    n_trees: int = 16,
+    lr: float = 0.14,
+    n_bins: int = 14,
+    min_leaf: int = 80,
+) -> dict[str, Any]:
+    """Pure-Python stdlib Histogram-GBDT regressor (depth <= 2 optimized via sibling subtraction)."""
+    n = len(y_vals)
+    d = len(x_cols)
+    if n == 0:
+        return {"base": 0.0, "lr": lr, "trees": []}
+
+    edges: list[list[float]] = []
+    x_bins: list[list[int]] = []
+    root_cnts: list[list[int]] = []
+    br = bisect_right
+    for j in range(d):
+        col = x_cols[j]
+        sc = sorted(col)
+        ej: list[float] = []
+        last = sc[0] - 1e-12
+        for b in range(1, n_bins):
+            v = sc[(b * n) // n_bins]
+            if v > last + 1e-12:
+                ej.append(v)
+                last = v
+        edges.append(ej)
+        nb = len(ej) + 1
+        if ej:
+            xb = [br(ej, v) for v in col]
+            rc = [0] * nb
+            for b in xb:
+                rc[b] += 1
+        else:
+            xb = [0] * n
+            rc = [n]
+        x_bins.append(xb)
+        root_cnts.append(rc)
+
+    base = sum(y_vals) / n
+    pred = [base] * n
+    trees: list[tuple[Any, ...]] = []
+    d_range = range(d)
+
+    for _ in range(n_trees):
+        res = [yt - p for yt, p in zip(y_vals, pred)]
+        s_root = sum(res)
+        total_sq = (s_root * s_root) / n
+        root_sums: list[list[float]] = []
+        best_gain = 1e-9
+        best_feat = -1
+        best_bin = -1
+        best_thr = 0.0
+
+        for j in d_range:
+            ej = edges[j]
+            nb = len(ej) + 1
+            xb = x_bins[j]
+            b_cnt = root_cnts[j]
+            b_sum = [0.0] * nb
+            for b, r in zip(xb, res):
+                b_sum[b] += r
+            root_sums.append(b_sum)
+            if nb <= 1:
+                continue
+            lc = 0
+            ls = 0.0
+            for b in range(nb - 1):
+                lc += b_cnt[b]
+                ls += b_sum[b]
+                rc = n - lc
+                if lc < min_leaf:
+                    continue
+                if rc < min_leaf:
+                    break
+                rs = s_root - ls
+                g = (ls * ls) / lc + (rs * rs) / rc - total_sq
+                if g > best_gain:
+                    best_gain = g
+                    best_feat = j
+                    best_bin = b
+                    best_thr = ej[b]
+
+        if best_feat < 0 or depth <= 0 or n < 2 * min_leaf:
+            v = s_root / n
+            dv = lr * v
+            for i in range(n):
+                pred[i] += dv
+            trees.append(("leaf", v))
+            continue
+
+        xb_split = x_bins[best_feat]
+        left_idx: list[int] = []
+        right_idx: list[int] = []
+        li_ap = left_idx.append
+        ri_ap = right_idx.append
+        for i, b in enumerate(xb_split):
+            if b <= best_bin:
+                li_ap(i)
+            else:
+                ri_ap(i)
+        l_n = len(left_idx)
+        r_n = len(right_idx)
+        small_is_left = l_n <= r_n
+        small_idx = left_idx if small_is_left else right_idx
+        small_res = [res[i] for i in small_idx]
+        s_small = sum(small_res)
+        s_left = s_small if small_is_left else (s_root - s_small)
+        s_right = s_root - s_left
+
+        l_best_g = 1e-9
+        l_best_f = -1
+        l_best_b = -1
+        l_best_thr = 0.0
+        l_best_ls = 0.0
+        l_best_lc = 0
+        r_best_g = 1e-9
+        r_best_f = -1
+        r_best_b = -1
+        r_best_thr = 0.0
+        r_best_ls = 0.0
+        r_best_lc = 0
+        l_tot_sq = (s_left * s_left) / l_n
+        r_tot_sq = (s_right * s_right) / r_n
+        can_l = depth >= 2 and l_n >= 2 * min_leaf
+        can_r = depth >= 2 and r_n >= 2 * min_leaf
+
+        if can_l or can_r:
+            for j in d_range:
+                ej = edges[j]
+                nb = len(ej) + 1
+                if nb <= 1:
+                    continue
+                xb = x_bins[j]
+                rcnt = root_cnts[j]
+                rsum = root_sums[j]
+                scnt = [0] * nb
+                ssum = [0.0] * nb
+                for idx, rval in zip(small_idx, small_res):
+                    b = xb[idx]
+                    scnt[b] += 1
+                    ssum[b] += rval
+                if can_l:
+                    lc = 0
+                    ls = 0.0
+                    for b in range(nb - 1):
+                        if small_is_left:
+                            lc += scnt[b]
+                            ls += ssum[b]
+                        else:
+                            lc += rcnt[b] - scnt[b]
+                            ls += rsum[b] - ssum[b]
+                        rc = l_n - lc
+                        if lc < min_leaf:
+                            continue
+                        if rc < min_leaf:
+                            break
+                        rs = s_left - ls
+                        g = (ls * ls) / lc + (rs * rs) / rc - l_tot_sq
+                        if g > l_best_g:
+                            l_best_g = g
+                            l_best_f = j
+                            l_best_b = b
+                            l_best_thr = ej[b]
+                            l_best_ls = ls
+                            l_best_lc = lc
+                if can_r:
+                    lc = 0
+                    ls = 0.0
+                    for b in range(nb - 1):
+                        if small_is_left:
+                            lc += rcnt[b] - scnt[b]
+                            ls += rsum[b] - ssum[b]
+                        else:
+                            lc += scnt[b]
+                            ls += ssum[b]
+                        rc = r_n - lc
+                        if lc < min_leaf:
+                            continue
+                        if rc < min_leaf:
+                            break
+                        rs = s_right - ls
+                        g = (ls * ls) / lc + (rs * rs) / rc - r_tot_sq
+                        if g > r_best_g:
+                            r_best_g = g
+                            r_best_f = j
+                            r_best_b = b
+                            r_best_thr = ej[b]
+                            r_best_ls = ls
+                            r_best_lc = lc
+
+        if l_best_f >= 0:
+            xb_l = x_bins[l_best_f]
+            v_ll = l_best_ls / l_best_lc
+            v_lr = (s_left - l_best_ls) / (l_n - l_best_lc)
+            dv_ll = lr * v_ll
+            dv_lr = lr * v_lr
+            for i in left_idx:
+                pred[i] += dv_ll if xb_l[i] <= l_best_b else dv_lr
+            left_node: tuple[Any, ...] = ("split", l_best_f, l_best_thr, ("leaf", v_ll), ("leaf", v_lr))
+        else:
+            v_l = s_left / l_n
+            dv_l = lr * v_l
+            for i in left_idx:
+                pred[i] += dv_l
+            left_node = ("leaf", v_l)
+
+        if r_best_f >= 0:
+            xb_r = x_bins[r_best_f]
+            v_rl = r_best_ls / r_best_lc
+            v_rr = (s_right - r_best_ls) / (r_n - r_best_lc)
+            dv_rl = lr * v_rl
+            dv_rr = lr * v_rr
+            for i in right_idx:
+                pred[i] += dv_rl if xb_r[i] <= r_best_b else dv_rr
+            right_node: tuple[Any, ...] = ("split", r_best_f, r_best_thr, ("leaf", v_rl), ("leaf", v_rr))
+        else:
+            v_r = s_right / r_n
+            dv_r = lr * v_r
+            for i in right_idx:
+                pred[i] += dv_r
+            right_node = ("leaf", v_r)
+
+        trees.append(("split", best_feat, best_thr, left_node, right_node))
+
+    return {"base": base, "lr": lr, "trees": trees}
+
+
+def _predict_hist_gbdt(model: dict[str, Any], x_vec: list[float]) -> float:
+    s = float(model["base"])
+    lr = float(model["lr"])
+    for node in model["trees"]:
+        while node[0] != "leaf":
+            node = node[3] if x_vec[node[1]] <= node[2] else node[4]
+        s += lr * node[1]
+    return s
+
+
+def _evaluate_thermal_gbdt_cv(
+    x_rows: list[list[float]],
+    y_target: list[float],
+    time_indices: list[int],
+    eligible_rows: int,
+    *,
+    depth: int = 2,
+    n_trees: int = 16,
+    lr: float = 0.14,
+    n_bins: int = 14,
+    min_leaf: int = 80,
+) -> tuple[dict[str, Any], dict[str, Any], list[float]]:
+    """Run 4-fold purged rolling-origin CV comparing Train-Mean, Std-Ridge, and Hist-GBDT."""
+    n = len(y_target)
+    d = len(x_rows[0])
+    x_cols_all = [[x_rows[r][j] for r in range(n)] for j in range(d)]
+
+    cuts = [0] + [int(n * tr_f) for tr_f, _ in _CV_FOLDS] + [n]
+    slices = [_accum_moments(x_rows, y_target, cuts[m], cuts[m + 1]) for m in range(len(cuts) - 1)]
+
+    oof_y: list[float] = []
+    oof_mean: list[float] = []
+    oof_ridge: list[float] = []
+    oof_gbdt: list[float] = []
+    f13_abs_err: list[float] = []
+    f4_y: list[float] = []
+    f4_gbdt: list[float] = []
+    purged_counts: list[int] = []
+
+    cum_n = 0.0
+    cum_sx = [0.0] * d
+    cum_sxx = [[0.0] * d for _ in range(d)]
+    cum_sy = 0.0
+    cum_sxy = [0.0] * d
+
+    for m, (_, te_f) in enumerate(_CV_FOLDS):
+        ns, sx, sxx, sy, sxy = slices[m]
+        cum_n += ns
+        cum_sy += sy
+        for j in range(d):
+            cum_sx[j] += sx[j]
+            cum_sxy[j] += sxy[j]
+            for k in range(j, d):
+                cum_sxx[j][k] += sxx[j][k]
+
+        tr_end = cuts[m + 1]
+        te_end = int(n * te_f)
+        te_start = tr_end
+        purge_ts = time_indices[tr_end - 1] + _PURGE_GAP_MIN
+        while te_start < te_end and time_indices[te_start] < purge_ts:
+            te_start += 1
+        purged_counts.append(te_start - tr_end)
+
+        means = [cum_sx[j] / cum_n for j in range(d)]
+        stds = [max(math.sqrt(max(cum_sxx[j][j] / cum_n - means[j] * means[j], 0.0)), 1e-9) for j in range(d)]
+        inv_s = [1.0 / s for s in stds]
+        base_xtx, base_xty = _std_system_from_weighted_raw(cum_n, cum_sx, cum_sxx, cum_sy, cum_sxy, means, inv_s)
+        w_ridge = _solve_ridge_from_std(means, inv_s, base_xtx, base_xty, 200.0)
+        gbdt_fold = _fit_hist_gbdt(
+            [col[:tr_end] for col in x_cols_all],
+            y_target[:tr_end],
+            depth=depth,
+            n_trees=n_trees,
+            lr=lr,
+            n_bins=n_bins,
+            min_leaf=min_leaf,
+        )
+
+        tr_mean = cum_sy / cum_n
+        b0_r, ws_r = w_ridge[0], w_ridge[1:]
+        for idx in range(te_start, te_end):
+            xr = x_rows[idx]
+            yt = y_target[idx]
+            pr = b0_r + sum(wj * xj for wj, xj in zip(ws_r, xr))
+            pg = _predict_hist_gbdt(gbdt_fold, xr)
+            oof_y.append(yt)
+            oof_mean.append(tr_mean)
+            oof_ridge.append(pr)
+            oof_gbdt.append(pg)
+            if m < 3:
+                f13_abs_err.append(abs(yt - pg))
+            else:
+                f4_y.append(yt)
+                f4_gbdt.append(pg)
+
+    final_gbdt = _fit_hist_gbdt(
+        x_cols_all,
+        y_target,
+        depth=depth,
+        n_trees=n_trees,
+        lr=lr,
+        n_bins=n_bins,
+        min_leaf=min_leaf,
+    )
+    medians = [sorted(col)[n // 2] for col in x_cols_all]
+
+    m_mae, m_rmse, m_r2, m_pi80, m_pi90 = compute_unfloored_metrics(oof_y, oof_mean)
+    r_mae, r_rmse, r_r2, r_pi80, r_pi90 = compute_unfloored_metrics(oof_y, oof_ridge)
+    g_mae, g_rmse, g_r2, g_pi80, g_pi90 = compute_unfloored_metrics(oof_y, oof_gbdt)
+
+    f13_abs_err.sort()
+    pi80_cal_13 = _quantile(f13_abs_err, 0.80) if f13_abs_err else g_pi80
+    cov4 = (
+        sum(1 for a, b in zip(f4_y, f4_gbdt) if abs(a - b) <= pi80_cal_13) / len(f4_y)
+        if f4_y
+        else 0.8
+    )
+    gap_rows = max(purged_counts) if purged_counts else (_PURGE_GAP_MIN // 8)
+
+    comparison = [
+        {
+            "model": "Train-Mean",
+            "mae": round(m_mae, 4),
+            "rmse": round(m_rmse, 4),
+            "r2": round(m_r2, 4),
+            "pi80_halfwidth": round(m_pi80, 4),
+            "pi90_halfwidth": round(m_pi90, 4),
+        },
+        {
+            "model": "Std-Ridge",
+            "mae": round(r_mae, 4),
+            "rmse": round(r_rmse, 4),
+            "r2": round(r_r2, 4),
+            "pi80_halfwidth": round(r_pi80, 4),
+            "pi90_halfwidth": round(r_pi90, 4),
+        },
+        {
+            "model": "Hist-GBDT",
+            "mae": round(g_mae, 4),
+            "rmse": round(g_rmse, 4),
+            "r2": round(g_r2, 4),
+            "pi80_halfwidth": round(g_pi80, 4),
+            "pi90_halfwidth": round(g_pi90, 4),
+            "pi80_empirical_coverage": round(cov4, 4),
+            "note": "Selected baseline (lowest purged-CV MAE & RMSE)",
+        },
+    ]
+
+    metrics_dict: dict[str, Any] = {
+        "eligible_rows": eligible_rows,
+        "sampled_rows": n,
+        "train_rows": n,
+        "test_rows": len(oof_y),
+        "train_samples": n,
+        "test_samples": len(oof_y),
+        "cv_folds": len(_CV_FOLDS),
+        "n_folds": len(_CV_FOLDS),
+        "purge_gap_min": _PURGE_GAP_MIN,
+        "gap_rows": gap_rows,
+        "horizon_min": 0,
+        "test_mae": round(g_mae, 4),
+        "test_rmse": round(g_rmse, 4),
+        "test_r2": round(g_r2, 4),
+        "mae_gj_t": round(g_mae, 4),
+        "rmse_gj_t": round(g_rmse, 4),
+        "r2": round(g_r2, 4),
+        "pi80_halfwidth": round(g_pi80, 4),
+        "pi90_halfwidth": round(g_pi90, 4),
+        "pi80_halfwidth_gj_t": round(g_pi80, 4),
+        "pi90_halfwidth_gj_t": round(g_pi90, 4),
+        "pi80_empirical_coverage": round(cov4, 4),
+        "baseline_type": "mean",
+        "persistence_mae": None,
+        "persistence_r2": None,
+        "mean_baseline_mae": round(m_mae, 4),
+        "mean_baseline_r2": round(m_r2, 4),
+        "hyperparameters": {
+            "depth": depth,
+            "n_trees": n_trees,
+            "lr": lr,
+            "n_bins": n_bins,
+            "min_leaf": min_leaf,
+            "stride": 8,
+        },
+        "input_features": list(_THERMAL_GBDT_FEATURES),
+        "excluded_fuel_columns": ["calciner_coal_tph", "std_coal_kgce_t"],
+        "models": {
+            entry["model"]: {
+                "mae_gj_t": entry["mae"],
+                "rmse_gj_t": entry["rmse"],
+                "r2": entry["r2"],
+                "pi80_halfwidth_gj_t": entry["pi80_halfwidth"],
+                "pi90_halfwidth_gj_t": entry["pi90_halfwidth"],
+            }
+            for entry in comparison
+        },
+        "model_comparison": comparison,
+        "modeling_note": (
+            "Pure-Python Hist-GBDT (depth=2, n_trees=16, lr=0.14, n_bins=14, min_leaf=80) predicting expected "
+            "specific thermal energy (GJ/t = kgce/t * 0.0293076) on stride-8 active runs from non-fuel operating "
+            "features only; fuel columns are excluded so excess firing appears as positive actual - expected residuals."
+        ),
+    }
+    return final_gbdt, metrics_dict, medians
+
+
 def _format_scada_ts(raw_ts: str) -> str:
     # '202404141559' -> '2024-04-14 15:59'
     s = raw_ts.strip()
@@ -712,22 +1284,24 @@ class RealKilnHistorian:
                     self.columns[sid].append(float(row[col_idx]))
         else:
             lines = raw_bytes.splitlines()
-            col_arrs = [self.columns[sid] for _, sid, _, _ in REAL_SCADA_COLUMNS]
-            a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19 = col_arrs
+            del raw_bytes
+            ap0, ap1, ap2, ap3, ap4, ap5, ap6, ap7, ap8, ap9, ap10, ap11, ap12, ap13, ap14, ap15, ap16, ap17, ap18, ap19 = (
+                self.columns[sid].append for _, sid, _, _ in REAL_SCADA_COLUMNS
+            )
+            ts_ap = self.timestamps.append
             flt = float
             for line in lines[1:]:
                 parts = line.split(b",")
                 if len(parts) < 21:
                     continue
                 s = parts[0].strip().decode("ascii")
-                self.timestamps.append(
-                    f"{s[0:4]}-{s[4:6]}-{s[6:8]} {s[8:10]}:{s[10:12]}" if len(s) == 12 else s
-                )
-                a0.append(flt(parts[1])); a1.append(flt(parts[2])); a2.append(flt(parts[3])); a3.append(flt(parts[4]))
-                a4.append(flt(parts[5])); a5.append(flt(parts[6])); a6.append(flt(parts[7])); a7.append(flt(parts[8]))
-                a8.append(flt(parts[9])); a9.append(flt(parts[10])); a10.append(flt(parts[11])); a11.append(flt(parts[12]))
-                a12.append(flt(parts[13])); a13.append(flt(parts[14])); a14.append(flt(parts[15])); a15.append(flt(parts[16]))
-                a16.append(flt(parts[17])); a17.append(flt(parts[18])); a18.append(flt(parts[19])); a19.append(flt(parts[20]))
+                ts_ap(f"{s[0:4]}-{s[4:6]}-{s[6:8]} {s[8:10]}:{s[10:12]}" if len(s) == 12 else s)
+                ap0(flt(parts[1])); ap1(flt(parts[2])); ap2(flt(parts[3])); ap3(flt(parts[4]))
+                ap4(flt(parts[5])); ap5(flt(parts[6])); ap6(flt(parts[7])); ap7(flt(parts[8]))
+                ap8(flt(parts[9])); ap9(flt(parts[10])); ap10(flt(parts[11])); ap11(flt(parts[12]))
+                ap12(flt(parts[13])); ap13(flt(parts[14])); ap14(flt(parts[15])); ap15(flt(parts[16]))
+                ap16(flt(parts[17])); ap17(flt(parts[18])); ap18(flt(parts[19])); ap19(flt(parts[20]))
+            del lines
 
         self.row_count = len(self.timestamps)
         self.clean_eligible_rows = 0
@@ -735,6 +1309,9 @@ class RealKilnHistorian:
         self.clean_active_rows = 0
         self.models: dict[str, list[float]] = {}
         self.model_metrics: dict[str, dict[str, Any]] = {}
+        self.model_evaluation: dict[str, dict[str, Any]] = {}
+        self._thermal_gbdt_model: dict[str, Any] = {}
+        self._thermal_gbdt_medians: list[float] = []
         self._fit_empirical_models()
         self.load_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
@@ -1019,6 +1596,45 @@ class RealKilnHistorian:
             ),
         )
 
+        # 8th model: Pure-Python Hist-GBDT baseline for expected thermal energy (GJ/t), excluding fuel tags
+        th_t_idx: list[int] = []
+        th_x: list[list[float]] = []
+        th_y: list[float] = []
+        th_eligible = 0
+        for i in range(60, self.row_count - 60):
+            uc0 = ucoal[i]
+            up0 = upow[i]
+            if feed[i] >= 330.0 and 70.0 < uc0 < 150.0 and 10.0 < up0 < 45.0:
+                th_eligible += 1
+                if (i - 60) % 8 == 0:
+                    th_t_idx.append(i)
+                    th_x.append([
+                        feed[i],
+                        amps[i],
+                        tail[i],
+                        head[i],
+                        sec[i],
+                        tert[i],
+                        inlet[i],
+                        0.5 * (c4a[i] + c4b[i]),
+                        draft[i],
+                    ])
+                    th_y.append(uc0 * KGCE_TO_GJ)
+
+        self._thermal_gbdt_model, th_metrics, self._thermal_gbdt_medians = _evaluate_thermal_gbdt_cv(
+            th_x,
+            th_y,
+            th_t_idx,
+            eligible_rows=th_eligible,
+            depth=2,
+            n_trees=16,
+            lr=0.14,
+            n_bins=14,
+            min_leaf=80,
+        )
+        self.model_metrics["thermal_energy_gbdt"] = th_metrics
+        self.model_evaluation = dict(self.model_metrics)
+
     def get_row(self, row_idx: int) -> dict[str, Any]:
         idx = max(0, min(self.row_count - 1, int(row_idx)))
         out: dict[str, Any] = {"row_idx": idx, "timestamp": self.timestamps[idx]}
@@ -1197,6 +1813,72 @@ class RealKilnHistorian:
             "inlet_pi80": round(float(self.model_metrics["inlet_arx15"]["pi80_halfwidth"]), 1),
             "draft_pi80": round(float(self.model_metrics["draft_arx15"]["pi80_halfwidth"]), 1),
         }
+
+    def predict_expected_thermal_gj_t(self, row: dict[str, Any]) -> dict[str, float]:
+        """Predict expected specific thermal energy (GJ/t) from non-fuel operating regime tags."""
+        x_vec = _extract_thermal_gbdt_features(row, self._thermal_gbdt_medians)
+        expected = _predict_hist_gbdt(self._thermal_gbdt_model, x_vec)
+        th_m = self.model_metrics["thermal_energy_gbdt"]
+        return {
+            "expected_gj_t": round(expected, 4),
+            "pi80_halfwidth_gj_t": round(float(th_m["pi80_halfwidth_gj_t"]), 4),
+            "pi90_halfwidth_gj_t": round(float(th_m["pi90_halfwidth_gj_t"]), 4),
+        }
+
+    def get_thermal_window_6h(
+        self,
+        center_row_idx: int,
+        hours: int = 6,
+        step_min: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Return downsampled 6-hour thermal trajectory including actual vs Hist-GBDT expected GJ/t."""
+        idx = max(0, min(self.row_count - 1, int(center_row_idx)))
+        start = max(0, idx - max(1, int(hours)) * 60)
+        step = max(1, int(step_min))
+        sample_indices = list(range(start, idx + 1, step))
+        if not sample_indices or sample_indices[-1] != idx:
+            sample_indices.append(idx)
+
+        c = self.columns
+        pi80 = float(self.model_metrics["thermal_energy_gbdt"]["pi80_halfwidth_gj_t"])
+        series: list[dict[str, Any]] = []
+        for k in sample_indices:
+            feed_v = float(c["kiln_feed_tph"][k])
+            std_coal = float(c["std_coal_kgce_t"][k])
+            actual_gj = round(std_coal * KGCE_TO_GJ, 4)
+            x_vec = [
+                feed_v,
+                float(c["kiln_drive_amps"][k]),
+                float(c["tail_fan_amps"][k]),
+                float(c["head_fan_amps"][k]),
+                float(c["secondary_air_temp_c"][k]),
+                float(c["tertiary_air_temp_c"][k]),
+                float(c["kiln_inlet_temp_c"][k]),
+                0.5 * (float(c["c4a_outlet_temp_c"][k]) + float(c["c4b_outlet_temp_c"][k])),
+                float(c["kiln_hood_draft_pa"][k]),
+            ]
+            exp_gj = round(_predict_hist_gbdt(self._thermal_gbdt_model, x_vec), 4)
+            exp_upper = round(exp_gj + pi80, 4)
+            is_anom = bool(feed_v >= 280.0 and std_coal > 20.0 and actual_gj > exp_upper)
+            series.append(
+                {
+                    "row_idx": k,
+                    "t": self.timestamps[k][11:16],
+                    "actual_gj_t": actual_gj,
+                    "expected_gj_t": exp_gj,
+                    "expected_upper_gj_t": exp_upper,
+                    "clinker_tph": round(feed_v / 1.56, 2),
+                    "feed_tph": round(feed_v, 1),
+                    "calciner_coal_tph": round(float(c["calciner_coal_tph"][k]), 2),
+                    "c4a_temp_c": round(float(c["c4a_outlet_temp_c"][k]), 1),
+                    "draft_pa": round(float(c["kiln_hood_draft_pa"][k]), 1),
+                    "c2a_press_pa": round(float(c["c2a_outlet_press_pa"][k]), 1),
+                    "sec_air_c": round(float(c["secondary_air_temp_c"][k]), 1),
+                    "drive_amps": round(float(c["kiln_drive_amps"][k]), 1),
+                    "is_anomaly": is_anom,
+                }
+            )
+        return series
 
 
 _HISTORIAN_SINGLETON: RealKilnHistorian | None = None

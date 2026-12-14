@@ -17,6 +17,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .agent import answer_operator_question, generate_copilot_recommendation
+from .energy_investigation import build_investigation_payload
+from .evaluation_suite import run_reliability_evaluation_suite
 from .lineage import METRIC_GLOSSARY, build_data_lineage, build_plain_english_story
 from .market_feed import get_market_curve, pick_cursor_for_mode
 from .multi_vertical import get_multi_vertical_showcase
@@ -133,11 +135,12 @@ class PlantController:
         self.store = RuntimeStore(db_path)
         self.market_curve = get_market_curve()
         self.cursor_idx = 0
-        self.state: PlantState = self._load_episode_state("real_fcao_excursion_43894")
         self._cached_rec: dict[str, Any] | None = None
+        self._cached_eval: dict[str, Any] | None = None
+        self.state: PlantState = self._load_episode_state("real_energy_drift_56850")
 
     def _load_episode_state(self, scenario_id: str) -> PlantState:
-        ep = REAL_SCENARIO_EPISODES.get(scenario_id) or REAL_SCENARIO_EPISODES["real_fcao_excursion_43894"]
+        ep = REAL_SCENARIO_EPISODES.get(scenario_id) or REAL_SCENARIO_EPISODES["real_energy_drift_56850"]
         self.market_curve = get_market_curve()
         self.site_context = fetch_ruedersdorf_live_context()
         slots = self.market_curve["slots"]
@@ -208,6 +211,7 @@ class PlantController:
                 ),
                 "kiln_time_range": f"{self.historian.timestamps[0]} → {self.historian.timestamps[-1]}",
                 "model_validation": self.historian.model_metrics,
+                "model_evaluation": getattr(self.historian, "model_evaluation", self.historian.model_metrics),
                 "substation_15m": self.substation_15m,
                 "german_cement_plants": {
                     "source": self.german_plants.get("source"),
@@ -238,6 +242,12 @@ class PlantController:
             },
             "ot": ot,
             "recommendation": self._cached_rec,
+            "investigation": build_investigation_payload(
+                state=self.state,
+                ot_snapshot=ot,
+                recommendation=self._cached_rec,
+                historian=self.historian,
+            ),
             "story": build_plain_english_story(self.state, ot, self._cached_rec),
             "data_lineage": build_data_lineage(
                 state=self.state,
@@ -260,6 +270,27 @@ class PlantController:
     def get_bootstrap(self) -> dict[str, Any]:
         with self._lock:
             return self._compute_bundle_unlocked()
+
+    def get_investigation(self) -> dict[str, Any]:
+        with self._lock:
+            ot = build_ot_snapshot(self.state, historian=self.historian)
+            if self._cached_rec is None:
+                shift_logs = self.store.list_shift_logs()
+                self._cached_rec = generate_copilot_recommendation(
+                    state=self.state,
+                    ot_snapshot=ot,
+                    market_curve=self.market_curve,
+                    cursor_idx=self.cursor_idx,
+                    site_context=self.site_context,
+                    shift_logs=shift_logs,
+                    historian=self.historian,
+                )
+            return build_investigation_payload(
+                state=self.state,
+                ot_snapshot=ot,
+                recommendation=self._cached_rec,
+                historian=self.historian,
+            )
 
     def switch_scenario(self, scenario_id: str) -> dict[str, Any]:
         if scenario_id not in REAL_SCENARIO_EPISODES:
@@ -672,6 +703,14 @@ def create_http_handler(
                 return
             if path == "/api/bootstrap":
                 self._send_json(200, controller.get_bootstrap())
+                return
+            if path == "/api/investigation":
+                self._send_json(200, controller.get_investigation())
+                return
+            if path == "/api/evaluation":
+                qs = parse_qs(urlsplit(self.path).query)
+                force = qs.get("rerun", ["0"])[0] == "1"
+                self._send_json(200, run_reliability_evaluation_suite(controller, force=force))
                 return
             if path == "/api/live-telemetry":
                 qs = parse_qs(urlsplit(self.path).query)

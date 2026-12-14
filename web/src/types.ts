@@ -413,4 +413,244 @@ export interface BootstrapPayload {
   }>;
   llm_configured: boolean;
   live_ticker?: LiveTicker | null;
+  investigation?: InvestigationPayload | null;
+  model_evaluation?: ModelEvaluationPayload | null;
 }
+
+export type InvestigationCategory =
+  | "thermal_energy_excess"
+  | "sensor_fault_missing_data"
+  | "conflicting_measurements"
+  | "quality_or_draft_excursion"
+  | "unknown_incident"
+  | "normal_operation";
+
+export type InvestigationSeverity = "high" | "medium" | "low";
+
+export interface InvestigationKpiActual {
+  value: number;
+  unit: string;
+  origin: string;
+  formula?: string;
+}
+
+export interface InvestigationKpiExpected {
+  value: number;
+  unit: string;
+  origin: string;
+  pi80: number;
+  model: string;
+}
+
+export interface InvestigationKpiDeviation {
+  value: number;
+  unit: string;
+  pct: number;
+  origin: string;
+}
+
+export interface InvestigationKpiOutput {
+  value: number;
+  unit: string;
+  delta_pct: number;
+  raw_feed_tph: number;
+  origin: string;
+}
+
+export interface InvestigationKpiCostExposure {
+  value: number;
+  annualized_eur_yr: number;
+  origin: string;
+}
+
+export interface InvestigationKpiCo2Exposure {
+  value: number;
+  annualized_t_yr: number;
+  origin: string;
+}
+
+export interface InvestigationSeriesPoint {
+  row_idx: number;
+  t: string;
+  actual_gj_t: number;
+  expected_gj_t: number;
+  expected_upper_gj_t: number;
+  clinker_tph: number;
+  feed_tph: number;
+  calciner_coal_tph: number;
+  c4a_temp_c: number;
+  draft_pa: number;
+  c2a_press_pa: number;
+  sec_air_c: number;
+  drive_amps: number;
+  is_anomaly: boolean;
+}
+
+export interface InvestigationSensorShift {
+  semantic_id: string;
+  label: string;
+  unit: string;
+  early_mean: number;
+  late_mean: number;
+  delta: number;
+  delta_pct: number;
+  direction: string;
+  origin: string;
+  interpretation: string;
+}
+
+export interface InvestigationPipelineStage {
+  stage: string;
+  status: string;
+  detail: string;
+}
+
+export interface InvestigationRootCause {
+  title: string;
+  likelihood: string;
+  supporting_evidence: string;
+  sensor_tags: string[];
+}
+
+export interface InvestigationImmediateAction {
+  action: string;
+  from_val: string;
+  to_val: string;
+  rationale: string;
+}
+
+export interface InvestigationAssumptions {
+  kgce_to_gj: number;
+  pulv_coal_lhv_gj_t: number;
+  thermal_fuel_eur_per_gj: number;
+  coal_co2_t_per_gj: number;
+  ets_carbon_eur_per_t: number;
+  operating_hours_per_year: number;
+  epex_eur_per_mwh: number;
+}
+
+export interface InvestigationBeforeAfterSnapshot {
+  thermal_gj_t: number;
+  net_power_mw: number;
+  fuel_cost_eur_h: number;
+  power_cost_eur_h: number;
+  total_energy_cost_eur_h: number;
+  co2_t_h: number;
+  free_lime_pct: number;
+  origin: string;
+}
+
+export interface InvestigationSimulatedSavings {
+  energy_gj_t: number;
+  energy_gj_h: number;
+  energy_gj_yr: number;
+  fuel_cost_eur_h: number;
+  power_cost_delta_eur_h: number;
+  net_cost_eur_h: number;
+  net_cost_eur_yr: number;
+  co2_t_h: number;
+  co2_t_yr: number;
+  carbon_ets_value_eur_yr: number;
+  origin: string;
+  disclaimer: string;
+}
+
+export interface InvestigationPayload {
+  scenario_id: string;
+  headline: string;
+  subheadline: string;
+  category: InvestigationCategory;
+  severity: InvestigationSeverity;
+  overview: {
+    summary: string;
+    kpis: {
+      actual_gj_t: InvestigationKpiActual;
+      expected_gj_t: InvestigationKpiExpected;
+      energy_deviation_gj_t: InvestigationKpiDeviation;
+      clinker_output_tph: InvestigationKpiOutput;
+      cost_exposure_eur_h: InvestigationKpiCostExposure;
+      co2_exposure_t_h: InvestigationKpiCo2Exposure;
+    };
+  };
+  detect: {
+    anomaly_detected: boolean;
+    onset_timestamp: string;
+    duration_min: number;
+    peak_deviation_gj_t: number;
+    severity_ratio_pi80: number;
+    model_name: string;
+    series_6h: InvestigationSeriesPoint[];
+    sensor_shifts: InvestigationSensorShift[];
+  };
+  diagnose: {
+    pipeline_stages: InvestigationPipelineStage[];
+    primary_diagnosis: string;
+    confidence_pct: number;
+    evidence_completeness_pct: number;
+    root_causes: InvestigationRootCause[];
+    missing_data_and_uncertainties: string[];
+    recommended_next_investigations: string[];
+    conflicting_signals: string[];
+    unknown_anomaly: boolean;
+  };
+  recommend: {
+    operator_summary: string;
+    immediate_actions: InvestigationImmediateAction[];
+    field_checks: string[];
+  };
+  impact: {
+    assumptions: InvestigationAssumptions;
+    before_after: {
+      before: InvestigationBeforeAfterSnapshot;
+      after_simulated: InvestigationBeforeAfterSnapshot;
+    };
+    simulated_savings: InvestigationSimulatedSavings;
+  };
+}
+
+export interface EvaluationAssertion {
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface EvaluationCase {
+  case_id: string;
+  category: string;
+  title: string;
+  data_origin: string;
+  passed: boolean;
+  runtime_ms: number;
+  expected_behavior: string;
+  observed_summary: string;
+  observed_metrics: Record<string, unknown>;
+  assertions: EvaluationAssertion[];
+}
+
+export interface EvaluationPayload {
+  executed_at_utc: string;
+  total_cases: number;
+  passed_cases: number;
+  pass_rate_pct: number;
+  total_runtime_ms: number;
+  cases: EvaluationCase[];
+  limitations: string[];
+}
+
+export interface ModelEvaluationRow {
+  model: string;
+  target?: string;
+  mae?: number | null;
+  rmse?: number | null;
+  r2?: number | null;
+  pi80_halfwidth?: number | null;
+  pi80_coverage?: number | null;
+  train_rows?: number | null;
+  test_rows?: number | null;
+  cv_folds?: number | null;
+  purge_gap_min?: number | null;
+  note?: string;
+  selected?: boolean;
+}
+
+export type ModelEvaluationPayload = Record<string, unknown>;

@@ -199,6 +199,8 @@ _STRATEGY_LABELS: dict[str, str] = {
     "draft_moderate_idfan_boost": "Moderate ID Fan Suction Boost",
     "epex_peak_fan_and_thermal_trim": "EPEX Peak Fan VFD & Coal Trim",
     "overburning_coal_trim": "Over-Burning Coal Efficiency Trim",
+    "thermal_rebalance_calciner_trim": "Thermal Energy Rebalance (Calciner Coal Trim)",
+    "thermal_rebalance_moderate_trim": "Conservative Thermal Energy Rebalance (-Calciner Coal)",
 }
 
 _SCADA_FACT_KEYWORDS = frozenset(
@@ -710,6 +712,37 @@ def _build_candidates(state: PlantState, ot_snapshot: dict[str, Any]) -> list[tu
             )
         )
 
+    # 5. Thermal energy excess rebalance when specific coal or calciner firing is elevated (e.g. Row #56,850)
+    coal_meal_ratio = (cur.calciner_coal_tph * 100.0) / max(cur.kiln_feed_tph, 200.0)
+    if (
+        cur.kiln_feed_tph >= 280.0
+        and state.free_lime_pct <= 1.55
+        and state.kiln_hood_draft_pa <= -180.0
+        and (state.effective_std_coal_kgce_t >= 112.0 or (cur.calciner_coal_tph >= 17.5 and coal_meal_ratio >= 4.4))
+    ):
+        rebalance_ov: dict[str, float] = {
+            "calciner_coal_tph": clamp("calciner_coal_tph", cur.calciner_coal_tph - 0.65),
+        }
+        if cur.tail_fan_amps > 90.0 and state.kiln_hood_draft_pa <= -210.0:
+            rebalance_ov["tail_fan_amps"] = clamp("tail_fan_amps", cur.tail_fan_amps - 0.5)
+        candidates.extend(
+            [
+                (
+                    "thermal_rebalance_calciner_trim",
+                    Actuators.from_mapping(cur, rebalance_ov),
+                ),
+                (
+                    "thermal_rebalance_moderate_trim",
+                    Actuators.from_mapping(
+                        cur,
+                        {
+                            "calciner_coal_tph": clamp("calciner_coal_tph", cur.calciner_coal_tph - 0.45),
+                        },
+                    ),
+                ),
+            ]
+        )
+
     return candidates
 
 
@@ -1141,6 +1174,8 @@ def _build_sop_query(
         terms.append("EPEX spot electricity price tariff MaStR ORC waste heat fan VFD trim")
     if state.kiln_inlet_temp_c > 1070.0:
         terms.append("17. BImSchV eFU NOx kiln inlet temperature ceiling coating")
+    if state.effective_std_coal_kgce_t >= 112.0:
+        terms.append("overburning thermal excess calciner coal 17. BImSchV inlet temp efficiency")
     for log in shift_logs[:3]:
         note = str(log.get("note", "")).lower()
         for kw in ("f-cao", "free lime", "draft", "ti401", "frozen", "dropout", "epex", "orc", "nox"):
@@ -1189,6 +1224,19 @@ def _build_narrative(
             f"(normal -445 to -195 Pa), risking positive hood blowback. Per SOP-DRAFT-02, raising TAIL_IDFAN_IIC103_PV "
             f"{cur.tail_fan_amps:.1f} → {proposed.tail_fan_amps:.1f} A and trimming raw meal feed to {proposed.kiln_feed_tph:.1f} t/h "
             f"restores projected negative draft to {proj['kiln_hood_draft_pa']:.1f} Pa."
+        )
+    elif "thermal_rebalance" in best_strategy:
+        headline = (
+            f"Real Thermal Energy Excess ({state.effective_std_coal_kgce_t:.1f} kgce/t @ {state.scada_timestamp}) — "
+            "Calciner Firing Rebalance"
+        )
+        diagnosis = (
+            f"At real SCADA Row #{state.scada_row_idx} ({state.scada_timestamp}), raw meal feed stayed steady at "
+            f"{cur.kiln_feed_tph:.1f} t/h while specific coal rose to {state.effective_std_coal_kgce_t:.2f} kgce/t "
+            f"({state.effective_std_coal_kgce_t * 0.0293076:.3f} GJ/t) and calciner coal reached {cur.calciner_coal_tph:.2f} t/h. "
+            f"Trimming CALC_COAL_FIC102_PV {cur.calciner_coal_tph:.2f} -> {proposed.calciner_coal_tph:.2f} t/h cuts "
+            f"excess thermal input while keeping 1h ARX projected f-CaO at {proj['free_lime_pct']:.2f} wt% and "
+            f"draft at {proj['kiln_hood_draft_pa']:.1f} Pa."
         )
     elif "epex_peak" in best_strategy or "overburning" in best_strategy:
         headline = f"Live DE-LU EPEX Peak ({state.epex_price_eur_mwh:.1f} €/MWh) — Fan VFD & Thermal Efficiency Trim"
@@ -1267,6 +1315,10 @@ def _build_deterministic_structured_analysis(
         possible_causes.append(
             "Exhaust ID fan suction deficit or preheater resistance increase causing transition-chamber negative draft collapse."
         )
+    if state.effective_std_coal_kgce_t >= 112.0 and state.actuators.kiln_feed_tph >= 280.0:
+        possible_causes.append(
+            "Preheater/calciner heat-transfer degradation, unburned coal carryover, or false-air in-leakage elevating specific thermal demand."
+        )
     if not possible_causes:
         possible_causes.append(
             "Steady-state pyroprocessing operation within EN 197-1 quality, draft, and 17. BImSchV thermal envelopes."
@@ -1285,6 +1337,13 @@ def _build_deterministic_structured_analysis(
             [
                 f"Review 4-tier candidate trade-offs and apply verified simulated recovery strategy `{best_strat}` in replay.",
                 "Monitor 15-minute AutoLab XRF f-CaO, kiln inlet draft (PI601), and inlet temperature (TI403) against 7/7 interlocks.",
+            ]
+        )
+    elif "thermal_rebalance" in best_strat:
+        next_steps.extend(
+            [
+                f"Apply verified simulated calciner rebalance `{best_strat}` to cut excess coal firing within 7/7 interlocks.",
+                "Inspect Stage-4 cyclone (C4A/C4B), calciner combustion balance, and preheater seals for false-air in-leakage.",
             ]
         )
     else:

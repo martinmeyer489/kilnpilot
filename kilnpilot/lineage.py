@@ -120,20 +120,24 @@ METRIC_GLOSSARY: dict[str, dict[str, str]] = {
 
 
 SCENARIO_PLAIN_LABELS: dict[str, dict[str, str]] = {
+    "real_energy_drift_56850": {
+        "short_title": "1. Thermal Energy Drift (+12% Fuel)",
+        "plain_sub": "Coal burn surged to 3.48 GJ/t while meal feed stayed flat at 382 t/h — preheater heat transfer drift.",
+    },
     "real_fcao_excursion_43894": {
-        "short_title": "1. Under-Baked Clinker Quality",
+        "short_title": "2. Under-Baked Clinker Quality",
         "plain_sub": "Unbaked lime hit 1.87% (over the 1.85% safety limit) — needs more burning heat.",
     },
     "real_frozen_sensor_2905": {
-        "short_title": "2. Stuck Thermometer Lockout",
+        "short_title": "3. Stuck Thermometer Lockout",
         "plain_sub": "Hot air thermometer stuck flat at 1,071.9 °C — AI locks fuel controls for safety.",
     },
     "real_draft_collapse_50989": {
-        "short_title": "3. Furnace Suction Drop",
+        "short_title": "4. Furnace Suction Drop",
         "plain_sub": "Furnace suction dropped to -71.7 Pa — risk of hot dust and gas blowing back out.",
     },
     "real_peak_benchmark_13216": {
-        "short_title": "4. Peak Power Cost Saving",
+        "short_title": "5. Peak Power Cost Saving",
         "plain_sub": "Healthy kiln running during high German electricity prices — trim extra fan power.",
     },
 }
@@ -180,10 +184,12 @@ def build_plain_english_story(
     draft = float(state.kiln_hood_draft_pa)
     epex = float(state.epex_price_eur_mwh)
     feed = float(state.actuators.kiln_feed_tph)
+    std_coal = float(state.effective_std_coal_kgce_t)
+    thermal_drift = std_coal >= 115.0 and feed >= 280.0
 
     if frozen_count > 0 or not approved:
         status_level = "locked"
-    elif fcao > 1.85 or draft > -130.0:
+    elif fcao > 1.85 or draft > -130.0 or thermal_drift:
         status_level = "critical"
     elif fault_count > 0 or epex >= 150.0 or fcao > 1.55:
         status_level = "warning"
@@ -263,6 +269,26 @@ def build_plain_english_story(
             f"bringing projected 1-hour replay suction back to {proj_draft:.1f} Pa safely below -180 Pa."
         )
         action_pills = (change_pills + [f"1h target suction: {proj_draft:.0f} Pa", "Prevent hot blowback"])[:4]
+
+    elif thermal_drift:
+        actual_gj_t = std_coal * 0.0293076
+        headline_simple = f"Thermal Energy Drift: Coal Use Surged to {actual_gj_t:.2f} GJ/t ({std_coal:.1f} kgce/t)"
+        what_is_happening = (
+            f"At {state.scada_timestamp}, raw meal feed remained steady around {feed:.1f} t/h, "
+            f"but specific coal climbed to {actual_gj_t:.2f} GJ/t ({std_coal:.1f} kgce/t) with calciner coal at "
+            f"{state.actuators.calciner_coal_tph:.2f} t/h, C4A cooling to {state.c4a_outlet_temp_c:.0f} °C, "
+            f"and hood draft rising to {draft:.1f} Pa."
+        )
+        why_it_matters = (
+            "Burning excess coal for the same clinker output wastes hundreds of euros per hour in fuel and "
+            "adds avoidable CO2 emissions while signaling poor preheater heat transfer or air infiltration."
+        )
+        what_ai_proposes = (
+            f"KilnPilot proposes a verified simulated thermal rebalance ({', '.join(change_pills) or 'trimming excess calciner coal'}), "
+            f"reducing excess firing while holding 1-hour unbaked lime at {float(proj.get('free_lime_pct', fcao)):.2f}% "
+            f"and passing all 7 safety rules."
+        )
+        action_pills = (change_pills + [f"Actual: {actual_gj_t:.2f} GJ/t", "7/7 safety rules pass"])[:4]
 
     elif fcao > 1.55 or fault_count > 0:
         headline_simple = (
@@ -747,9 +773,9 @@ def build_data_lineage(
             "url": "https://github.com/YSUzzp/CementCalcinationProcessData",
             "powers_in_ui": [
                 "All 20 real kiln, preheater & cooler sensors",
-                "60-minute real historian trend chart & scrubber",
+                "60-minute & 6-hour real historian trend charts & scrubber",
                 "8-minute frozen thermocouple & 0.00 dropout detector",
-                "6 empirical Ridge ARX & soft-sensor models",
+                "7 empirical Ridge ARX & soft-sensor models + Hist-GBDT thermal baseline",
             ],
             "how_it_is_used": (
                 "Hydrates every PlantState directly from the selected 1-minute CSV row and trains the pure-Python "
@@ -1018,11 +1044,10 @@ def build_data_lineage(
                 },
                 {
                     "badge": "MODEL_FORECAST",
-                    "title": "Honest Empirical ARX & Soft-Sensors",
+                    "title": "Honest Empirical ARX, Soft-Sensors & Hist-GBDT",
                     "summary": (
-                        f"6 pure-Python Ridge models trained on {sampled_rows:,} sampled rows (from {eligible_rows:,} "
-                        "eligible active kiln rows), benchmarked against naive persistence baselines with explicit "
-                        "counterfactual priors."
+                        f"7 pure-Python Ridge ARX & soft-sensor models trained on {sampled_rows:,} sampled rows (from {eligible_rows:,} "
+                        "eligible active kiln rows) plus stride-8 Hist-GBDT thermal energy baseline, benchmarked with unfloored R²."
                     ),
                 },
             ],

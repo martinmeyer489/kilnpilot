@@ -14,7 +14,7 @@
 ![10 Data Sources](https://img.shields.io/badge/Data_Lineage-10_Cataloged_Sources-10b981?style=flat-square)
 [![Live Demo](https://img.shields.io/badge/Live_Demo-kiln.martin--agent.win-10b981?style=flat-square)](https://kiln.martin-agent.win)
 
-![KilnPilot Interactive 3D Cement Plant Control Room](docs/control-room-preview.png)
+![KilnPilot Executive B2B Investigation Overview](docs/control-room-preview.png)
 
 ---
 
@@ -53,6 +53,7 @@ Industrial time-series evaluation fails when short-horizon autocorrelation or sa
 
 | Target (Horizon) | Eval Samples | Best Model | Model MAE / $R^2$ | Naive Persistence / Mean MAE / $R^2$ | `±PI80` (Fold-4 Cov.) |
 |---|---|---|---|---|---|
+| **4. `thermal_energy_gbdt`** *(0 min non-fuel baseline)* | `3,892` *(stride-8)* | **Hist-GBDT (`depth=2, 16 trees`)** | **`0.1692 GJ/t`** / `-0.0501` | `0.1940` / `-0.1999` *(Train-Mean)*, `0.1694` / `-0.0942` *(Std-Ridge)* | `±0.2313 GJ/t` (`62.4%`) |
 | **`fcao_arx60`** *(60 min true assay)* | `5,902` | **Huber-Ridge** | **`0.1628`** / **`+0.223`** | `0.1775` / `+0.028` *(Persistence)* | `±0.283 wt%` (`75.7%`) |
 | `fcao_arx15` *(15 min hold-dominated)* | `6,592` | Delta-Ridge | `0.0577` / `+0.774` | `0.0441` / `+0.760` *(Persistence)* | `±0.059 wt%` (`76.7%`) |
 | **`inlet_arx15`** *(15 min inlet temp)* | `6,592` | **Stationary Huber-Ridge** | **`4.90 °C`** / `+0.627` | `5.11 °C` / `+0.635` *(Persistence)* | `±6.67 °C` (`69.0%`) |
@@ -61,7 +62,7 @@ Industrial time-series evaluation fails when short-horizon autocorrelation or sa
 | `soft_std_coal_kgce_t` *(0 min backup)* | `6,592` | **Standardized Ridge** | **`5.65 kgce/t`** / **`+0.086`** | `7.24 kgce/t` / `-0.186` *(Train-Mean)* | `±8.30 kgce/t` (`50.7%`) |
 | `soft_secondary_air_c` *(0 min backup)* | `6,404` | **Standardized Ridge** | **`28.3 °C`** / **`+0.048`** | `28.6 °C` / `-0.029` *(Train-Mean)* | `±44.9 °C` (`55.5%`) |
 
-*(Click any model row inside the **Sensors** or **Data Sources** tables to inspect side-by-side Linear OLS vs. Ridge vs. Baseline metrics computed live by `kilnpilot/real_data.py`.)*
+*(Note: `thermal_energy_gbdt` trains over `58,316` eligible stride-1 / `7,286` sampled stride-8 active rows and deliberately excludes fuel-firing tags so excess firing appears as positive `actual - expected` residual; unfloored out-of-fold $R^2$ `-0.0501` improves on `Train-Mean` `-0.1999` and `Std-Ridge` `-0.0942` without hiding negative $R^2$. Click any model row inside **Reliability & Evaluation** or **Data & Live Feeds** to inspect all CV metrics.)*
 
 ---
 
@@ -84,19 +85,27 @@ KilnPilot separates **diagnosis**, **retrieval**, **trade-off ranking**, and **d
 
 ---
 
-## Guided 5-Step Operator Workflow (Featured Incident: Frozen Thermocouple Row `#2,905`)
+## Guided 5-Step Executive Workflow (Default Incident: Thermal Energy Drift Row `#56,850`)
 
-![KilnPilot 3D Safety Lockout — Frozen Thermocouple Beacon](docs/kiln-3d-frozen.png)
+Built around one concrete industrial question: *"A cement kiln consumes more energy while production output remains stable. Why?"* — designed for executive triage inside 60–90 seconds, with an optional collapsible **`3D Plant Twin`** view (`Kiln3DScene` + `SynopticFlow`):
 
-Click **"Walk through Featured Incident (Frozen Thermocouple #2,905) →"** on the **Cement Plant** tab to step directly through all 5 stages inside the decision card:
+1. **Step 1 · Overview:** Shows real calculated thermal intensity (`3.4773 GJ/t` from `std_coal_kgce_t × 0.0293076`) vs. pure-Python `Hist-GBDT` expectation (`3.0913 ± 0.2313 GJ/t`), `+0.386 GJ/t` (`+12.49%`) deviation while clinker output held steady (`244.55 t/h`, `+0.31%` delta from `381.5 t/h` meal feed), yielding `€519.18/h` excess fuel exposure (`€4.15M/yr` at `8,000 h/yr`) and `8.93 t CO₂/h` excess emissions — each badged **`Measured`**, **`Calculated`**, or **`Simulated`**.
+2. **Step 2 · Detect:** Synchronized 6-hour SVG time-series plots actual `GJ/t` vs. `Hist-GBDT` expected baseline + `±PI80` uncertainty band with onset annotation alongside stable clinker throughput, calciner coal firing, and Stage-4A temperature, plus an Early-vs-Late **`Measured`** sensor delta table.
+3. **Step 3 · Diagnose:** Shows the deterministic diagnostic pipeline (`OT Telemetry -> Hist-GBDT Anomaly -> Cross-Sensor Attribution -> 7-Rule Safety Gate`), calibrated confidence (`78%`) and evidence completeness (`80%`), physical root causes (calciner coal surge `+25.6%`, C4A cooling `-31.4 °C`, drive torque drop `-96.3 A`, hood draft shift `+47.5 Pa`), and **explicit missing-instrument disclosures** (no calciner exit O₂/CO analyzer, tertiary air damper feedback, kiln shell IR scanner, or burnability assay in archive).
+4. **Step 4 · Recommend:** Presents prioritized setpoint actions (verified calciner coal trim `18.51 -> 17.86 t/h` + ID fan adjustment), physical field checks, live What-If replay tuning, and all 7 deterministic guardrails before **`Approve & Apply to Replay`**.
+5. **Step 5 · Impact:** Separates **Before (`Calculated`)** vs. **After (`Simulated`)** energy, electricity, net cost, and CO₂ under explicit parameters (`pulv_coal_lhv_gj_t = 24.5 GJ/t`, `€5.50/GJ`, `0.0946 t CO₂/GJ`, `€65/t ETS`, `8,000 h/yr`, live EPEX spot power) plus an interactive **Simulated Sensitivity Explorer**.
 
-1. **Step 1 · Detect:** Flags continuous-loop anomalies at `2024-03-12 00:25` (`COOL_SEC_TI401_PV` frozen flat at `1,071.86 °C`, `HEAD_FAN_IIC104_PV` frozen at `49.05 A`, and `0.00` Modbus dropouts) while distinguishing legitimate sample-and-hold XRF lab tags (`f_CaO`, alumina-iron ratio).
-2. **Step 2 · Evidence:** Presents exact CSV Row `#2,905`, continuous 8-minute standard deviation ($\sigma_8 = 0.000$), soft-sensor reconstructions for secondary air, unit power, and specific coal rate, plus structured evidence & possible causes.
-3. **Step 3 · SOPs:** Displays BM25-retrieved SOP passages (`SOP-INST-03` etc.) with section IDs, headings, passage excerpts, confidence percentages, or `Insufficient Evidence` alerts.
-4. **Step 4 · Trade-Offs:** Compares candidate setpoint strategies in a 4-tier lexicographic table (`Guardrails`, `Quality 1h`, `Cost Δ`, `Move %`, `Why chosen / rejected`), showing why thermal adjustments are blocked while safe hold remains Tier-1 feasible.
-5. **Step 5 · Guardrails & Replay Action:** Shows 1h forecast uncertainty (`±PI80`), structured uncertainties, all 7 deterministic rules, and the non-SIL notice before confirming **"Confirm Safe Hold in Replay"** or **"Approve & Apply to Replay"**.
+### Reliability & Evaluation Suite (`GET /api/evaluation`)
+
+The **Reliability & Evaluation** tab executes 5 deterministic runtime verification cases (`TC-01..TC-05`, **`5 / 5 Passed`**) directly against `Hist-GBDT` and `diagnose_incident`:
+- `TC-01`: Real thermal energy drift detection on SCADA Row `#56,850`
+- `TC-02`: Normal high-efficiency benchmark (`Row #13,216`) without false alarms
+- `TC-03`: Missing / `NaN` / frozen sensor degradation (`sensor_fault_missing_data` lowers completeness and withholds causal fabrication)
+- `TC-04`: Cross-sensor contradiction check (`conflicting_measurements` flags energy/thermal inversions)
+- `TC-05`: Out-of-signature thermal anomaly (`unknown_anomaly = True` abstains from inventing root causes)
 
 Other curated historical episodes in the archive:
+- **Row `#2,905` (`2024-03-12 00:25`)** — Frozen Thermocouple & Meter Dropout (`COOL_SEC_TI401_PV` clamped at `1,071.86 °C`; `IL-03` locks out thermal optimization)
 - **Row `#43,894` (`2024-04-16 07:31`)** — Clinker Free-Lime Excursion (`f-CaO = 1.87 wt% > 1.85%` EN 197-1 target)
 - **Row `#50,989` (`2024-04-21 05:46`)** — Kiln Hood Draft Collapse (`-71.7 Pa` near positive hood blowback)
 - **Row `#13,216` (`2024-03-26 00:13`)** — Peak-Efficiency Run (`427.9 t/h`, `96.98 kgce/t`, `f-CaO 1.17%`) evaluated against live DE-LU EPEX Spot prices
@@ -108,6 +117,13 @@ Other curated historical episodes in the archive:
 ![Multi-Vertical Agentic Factory OS](docs/multi-vertical-preview.png)
 
 ![Day-1 FDE Workbench — 20 Real SCADA Tags & System-ID](docs/fde-workbench-preview.png)
+
+---
+
+### Honest Scope & Remaining Limitations
+- **Missing Field Analyzers:** The 20-tag SCADA archive has no calciner-exit O₂/CO gas analyzer, tertiary-air damper position sensor, kiln-shell IR scanner, or raw-meal burnability lab feed — the UI explicitly lowers confidence/completeness rather than inventing hidden readings.
+- **Unfloored Baseline Variance:** Excluding fuel tags makes `thermal_energy_gbdt` useful for positive residual drift detection (`+0.386 GJ/t` at Row `#56,850`), at the cost of a negative purged out-of-fold $R^2$ (`-0.0501`) due to unmeasured raw-meal moisture/grindability changes.
+- **Simulation & Perturbation Coverage:** Setpoint recommendations are simulated against a Ridge ARX trajectory model calibrated on the 2024 Hebei kiln archive (not CEMEX Rüdersdorf site tuning), and `TC-03`–`TC-05` inject controlled sensor/conflict perturbations where labeled ground-truth meter faults are absent from the CSV.
 
 ---
 

@@ -140,6 +140,7 @@ class LineageAndStoryTestSuite(unittest.TestCase):
 
     def test_plain_english_story_across_all_four_episodes(self) -> None:
         expected_statuses = {
+            "real_energy_drift_56850": {"critical", "warning"},
             "real_fcao_excursion_43894": {"critical"},
             "real_frozen_sensor_2905": {"locked"},
             "real_draft_collapse_50989": {"critical"},
